@@ -225,3 +225,41 @@ def test_merge_parallel_never_absorbs_into_a_dropped_piece():
         assert lo <= reach + 1e-6, (lo, reach)
         reach = max(reach, hi)
     assert spans[0][0] <= -60 + 1e-6 and reach >= 60 - 1e-6
+
+
+def test_merge_parallel_keeps_a_short_way_nothing_absorbed():
+    # The warp shrinks short OSM links between junctions under 6 m; with no
+    # parallel way to fold into, the link must still get a ribbon.
+    link = _road(np.array([[0.0, 0.0], [3.0, 0.0]]), highway="secondary")
+    out = rn.merge_parallel([link], log=lambda *_: None)
+    assert len(out) == 1 and np.allclose(out[0]["xy"], link["xy"])
+
+
+def test_bridge_pieces_of_different_layers_meet_at_their_shared_node():
+    # A layer-1 ramp whose end joins a layer-2 viaduct mid-span must rise to the
+    # viaduct there instead of fading to the ground as if it were a ground end.
+    flat = lambda x, y: np.zeros(len(np.atleast_1d(x)))  # noqa: E731
+    viaduct = _road(_line(-120, 0, 120, 0), mode="bridge", layer=2)
+    ramp = _road(_line(0, 120, 0, 0), mode="bridge", layer=1)
+    viaduct["keys"] = np.full(len(viaduct["xy"]), -1)
+    ramp["keys"] = np.full(len(ramp["xy"]), -1)
+    mid = int(np.argmin(np.abs(viaduct["xy"][:, 0])))
+    viaduct["keys"][mid] = 7
+    ramp["keys"][-1] = 7
+    rn.set_bridge_decks([viaduct, ramp], flat, log=lambda *_: None)
+    assert abs(ramp["deck"][-1] - viaduct["deck"][mid]) < 0.05
+    assert ramp["deck"][-1] > 3.0
+
+
+def test_bridge_end_meets_the_ground_road_it_joins():
+    # Deck base is a 60 m max-filter of the ground, so on a slope a bridge end
+    # sits above the road it joins; the weld brings it down to that road.
+    slope = lambda x, y: np.maximum(0.0, np.asarray(x, dtype=float)) * 0.2  # noqa: E731
+    bridge = _road(_line(-100, 0, 0, 0), mode="bridge", layer=1)
+    road = _road(_line(0, 0, 60, 0))
+    bridge["keys"] = np.full(len(bridge["xy"]), -1)
+    road["keys"] = np.full(len(road["xy"]), -1)
+    bridge["keys"][-1] = 9
+    road["keys"][0] = 9
+    rn.set_bridge_decks([bridge, road], slope, log=lambda *_: None)
+    assert abs(bridge["deck"][-1] - (slope(0.0, 0.0) + rn.ground_lift("primary"))) < 0.05

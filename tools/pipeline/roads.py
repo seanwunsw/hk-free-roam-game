@@ -244,14 +244,20 @@ def merge_parallel(roads: list[dict], log=print) -> list[dict]:
         free = ~absorbed
         runs = []
         keep_mask = np.zeros(n, dtype=bool)
+        whole = bool(free.all())
         for s, e in _runs(free):
             if s > 0 and e < n and e - s < 3:
                 continue
             s2, e2 = max(0, s - 1), min(n, e + 1)
-            if e2 - s2 >= 2 and arc_length(xy_b[s2:e2])[-1] >= 6.0:
-                # Only points of an emitted piece may absorb later ways; a run
-                # dropped for being short must not swallow a way into nothing.
-                keep_mask[s:e] = True
+            # A way nothing absorbed is kept at any length: the warp shrinks short
+            # OSM links between junctions below 6 m, and dropping them leaves holes.
+            if e2 - s2 < 2:
+                continue
+            long_enough = arc_length(xy_b[s2:e2])[-1] >= 6.0
+            if long_enough or whole:
+                # Only long emitted pieces may absorb later ways; a short run must
+                # not swallow a way it barely overlaps.
+                keep_mask[s:e] = long_enough
                 runs.append((s2, e2))
         kept_runs[b] = runs
         alive[sl] &= keep_mask
@@ -480,7 +486,7 @@ def carve_terrain(height: np.ndarray, roads: list[dict], landscape, log=print) -
     return carved.astype(np.float32)
 
 
-def _bridge_graph_distances(bridges: list[dict]):
+def _bridge_graph_distances(bridges: list[dict], ground_keys: frozenset = frozenset()):
     """Distance along connected bridge ways from each bridge end to the nearest
     end that comes down to the ground, so a viaduct split into several OSM ways
     does not dip to the ground at every split.
@@ -502,8 +508,12 @@ def _bridge_graph_distances(bridges: list[dict]):
             i = parent[i]
         return i
 
+    # Ends within 2 m on one layer are one node; across layers only when they are
+    # the same OSM node (a ramp changing layer where it meets a viaduct), so a
+    # deck end merely passing over another layer's end stays separate.
+    end_keys = np.array([[r["keys"][0], r["keys"][-1]] for r in bridges]).reshape(-1)
     for i, j in sorted(tree.query_pairs(2.0)):
-        if layer[i] == layer[j]:
+        if layer[i] == layer[j] or (end_keys[i] >= 0 and end_keys[i] == end_keys[j]):
             parent[find(i)] = find(j)
     node = np.array([find(i) for i in range(len(ends))])
     _, node = np.unique(node, return_inverse=True)
@@ -523,6 +533,10 @@ def _bridge_graph_distances(bridges: list[dict]):
         hits = ptree.query_ball_point(ends[e], r=MAX_SIDE_HALF_M + 1.0)
         on_other = any(owner[h] != e // 2 and play[h] == layer[e] and np.hypot(*(pts[h] - ends[e])) <= half[h] + 1.0 for h in hits)
         terminal[node[e]] = not on_other
+    # An end where a ground road joins (shared OSM node) comes down to it.
+    for e in range(len(ends)):
+        if end_keys[e] >= 0 and int(end_keys[e]) in ground_keys:
+            terminal[node[e]] = True
     lengths = np.array([arc_length(r["xy"])[-1] for r in bridges])
     a = node[0::2]
     b = node[1::2]
@@ -599,7 +613,8 @@ def set_bridge_decks(roads: list[dict], surface_at, log=print) -> dict:
             road["deck_fade"] = np.zeros(len(road["xy"]))
             road["end_dist"] = np.zeros(len(road["xy"]))
     bridges = [r for r in roads if r["mode"] == "bridge" and len(r["xy"]) > 1 and "deck_fixed" not in r]
-    dists, a_nodes, b_nodes = _bridge_graph_distances(bridges)
+    ground_keys = frozenset(int(k) for r in roads if r["mode"] in {"ground", "tunnel"} for k in r["keys"][r["keys"] >= 0])
+    dists, a_nodes, b_nodes = _bridge_graph_distances(bridges, ground_keys)
     if not bridges:
         return {}
     lengths = np.array([arc_length(r["xy"])[-1] for r in bridges])
@@ -618,9 +633,9 @@ def set_bridge_decks(roads: list[dict], surface_at, log=print) -> dict:
             base = gaussian_filter1d(base, DESIGN_SIGMA_M / STEP_M, mode="nearest")
         clearance = max(6.0, 9.0 * road["height_scale"])
         end_dist = np.minimum(d0 + s, d1 + (total - s))
-        fade_len = np.full(len(xy), own_fade[i])
-        fade_len[0] = node_fade[a_nodes[i]]
-        fade_len[-1] = node_fade[b_nodes[i]]
+        # One fade length along the whole piece, so a short piece does not reach
+        # full clearance inside and drop back at its ends.
+        fade_len = np.full(len(xy), max(own_fade[i], node_fade[a_nodes[i]], node_fade[b_nodes[i]]))
         fade = np.clip(end_dist / fade_len, 0.0, 1.0)
         fade = fade * fade * (3.0 - 2.0 * fade)
         road["deck"] = base + BRIDGE_LIFT_M + clearance * fade
@@ -647,8 +662,72 @@ def set_bridge_decks(roads: list[dict], surface_at, log=print) -> dict:
                 worst = max(worst, float(raise_by.max()))
                 bridges[k]["deck"] = np.maximum(bridges[k]["deck"], f)
                 lifted += 1
-    log(f"bridge decks {len(bridges)}  raised over crossed roads {lifted}  max raise {worst:.2f} m")
-    return {"bridge_pieces": len(bridges), "raised_over_crossings": lifted, "max_raise_m": worst}
+    weld = _weld_bridge_nodes(bridges, ground, surface_at)
+    log(f"bridge decks {len(bridges)}  raised over crossed roads {lifted}  max raise {worst:.2f} m  welded nodes {weld['welded_nodes']}  max weld {weld['max_weld_m']:.2f} m")
+    return {"bridge_pieces": len(bridges), "raised_over_crossings": lifted, "max_raise_m": worst, **weld}
+
+
+WELD_GRADE = 0.10
+WELD_MIN_M = 16.0
+
+
+def _weld_bridge_nodes(bridges: list[dict], ground: list[dict], surface_at) -> dict:
+    """Make every bridge piece meet its neighbours at shared OSM nodes.
+
+    Decks are built per piece (own smoothed ground, own clearance), so pieces
+    that share a node, across layers or with a ground road, can sit metres
+    apart there. Target per shared node: where only bridge ends meet it and a
+    ground road joins, the ground road's surface; otherwise the highest deck
+    there. Each piece takes the change at its node and tapers it out at
+    WELD_GRADE, never past the next welded node on the same piece."""
+    hits: dict[int, list[tuple[int, int]]] = {}
+    for bi, r in enumerate(bridges):
+        for i in np.flatnonzero(r["keys"] >= 0):
+            hits.setdefault(int(r["keys"][i]), []).append((bi, int(i)))
+    gz: dict[int, list[float]] = {}
+    for r in ground:
+        k = r["keys"]
+        for i in np.flatnonzero(k >= 0):
+            if int(k[i]) in hits:
+                p = r["xy"][i]
+                gz.setdefault(int(k[i]), []).append(float(surface_at(np.array([p[0]]), np.array([p[1]]))[0]) + ground_lift(r["highway"]))
+    anchors: dict[int, list[tuple[float, float]]] = {}
+    welded = 0
+    worst = 0.0
+    for key, hs in hits.items():
+        decks = [float(bridges[b]["deck"][i]) for b, i in hs]
+        through = any(0 < i < len(bridges[b]["xy"]) - 1 for b, i in hs)
+        if key in gz and not through:
+            target = float(np.mean(gz[key]))
+        elif len(hs) > 1:
+            target = max(decks)
+        else:
+            continue
+        moved = False
+        for (b, i), z in zip(hs, decks):
+            dz = target - z
+            if abs(dz) > 0.05:
+                s = float(arc_length(bridges[b]["xy"])[i])
+                anchors.setdefault(b, []).append((s, dz))
+                worst = max(worst, abs(dz))
+                moved = True
+        welded += int(moved)
+    for b, lst in anchors.items():
+        r = bridges[b]
+        s = arc_length(r["xy"])
+        lst.sort()
+        sk = np.array([a for a, _ in lst])
+        corr = np.zeros(len(s))
+        for k, (s0, dz) in enumerate(lst):
+            reach = max(abs(dz) / WELD_GRADE, WELD_MIN_M)
+            lo = s0 - min(reach, s0 - sk[k - 1]) if k > 0 else s0 - reach
+            hi = s0 + min(reach, sk[k + 1] - s0) if k + 1 < len(sk) else s0 + reach
+            left = np.clip((s - lo) / max(s0 - lo, 1e-6), 0.0, 1.0)
+            right = np.clip((hi - s) / max(hi - s0, 1e-6), 0.0, 1.0)
+            t = np.where(s <= s0, left, right)
+            corr += dz * t * t * (3.0 - 2.0 * t)
+        r["deck"] = r["deck"] + corr
+    return {"welded_nodes": welded, "max_weld_m": worst}
 
 
 def bridge_clearance_report(roads: list[dict]) -> dict:
