@@ -1,5 +1,8 @@
 # 狀態
 
+Commit ids before 2026-11-28 were rewritten when generated map data was removed. Original ids: see `docs/history/commit-map.txt` and the archived repo `hk-free-roam-game-archive`.
+
+
 驗收要求：開專案、build、烘焙一次之後，每次運行都係同一個固定佈局，並且可以喺成個香港步行、揸車同飛行。下面分開寫 **已經做咗嘅嘢** 同 **呢部機未測到嘅嘢**。
 
 ## 里程碑
@@ -180,13 +183,13 @@ WIP 冇跟嘅 hunk：`HeightData`／`Layers` 改鍵做 `FGuid()`。呢個唔係�
 
 ## 第二次 Windows 編譯（UE 5.8.4，2026-10-28）
 
-Sean 部機 pull `46cd1b5` 之後再 build `HKFreeRoamEditor` Win64 Development：**全部 compile 都過咗**，game module `UnrealEditor-HKFreeRoam.dll` link 成功，VRM4U 都編到。所以上一節嘅修正（包括 `HKBakeLibrary.cpp` include 之後嗰段、`LogHK` export、Nanite getter/setter、`Import` 嘅 `TArrayView`）喺 MSVC 已經證實編譯得到。只係 `UnrealEditor-HKFreeRoamEditor.dll` link 失敗：`HKBakePlayer.cpp.obj` 有 7 個 unresolved external（LNK2019／LNK1120），全部係 `FSlateAttributeDescriptor::FInitializer`、`SWidget`／`SCompoundWidget`／`SBorder::PrivateRegisterAttributes`，嚟自 `RetargetEditor` header 入面嘅 `STableRow<FRetargetChainElement>`。
+Sean 部機 pull `4efb20c` 之後再 build `HKFreeRoamEditor` Win64 Development：**全部 compile 都過咗**，game module `UnrealEditor-HKFreeRoam.dll` link 成功，VRM4U 都編到。所以上一節嘅修正（包括 `HKBakeLibrary.cpp` include 之後嗰段、`LogHK` export、Nanite getter/setter、`Import` 嘅 `TArrayView`）喺 MSVC 已經證實編譯得到。只係 `UnrealEditor-HKFreeRoamEditor.dll` link 失敗：`HKBakePlayer.cpp.obj` 有 7 個 unresolved external（LNK2019／LNK1120），全部係 `FSlateAttributeDescriptor::FInitializer`、`SWidget`／`SCompoundWidget`／`SBorder::PrivateRegisterAttributes`，嚟自 `RetargetEditor` header 入面嘅 `STableRow<FRetargetChainElement>`。
 
-修正：`HKFreeRoamEditor.Build.cs` 加 `Slate`、`SlateCore` private dependency。已驗證：`96eab13` 喺 Sean 部機再 build，link 成功，`Result: Succeeded`（2026-10-28 20:02 英國時間）。上一節話「冇加 Slate」嗰個判斷錯咗。未烘焙、未 Play。
+修正：`HKFreeRoamEditor.Build.cs` 加 `Slate`、`SlateCore` private dependency。已驗證：`47ba3d5` 喺 Sean 部機再 build，link 成功，`Result: Succeeded`（2026-10-28 20:02 英國時間）。上一節話「冇加 Slate」嗰個判斷錯咗。未烘焙、未 Play。
 
 呢部機只得 16 GB RAM，build 時 UBT 限制得 1 個 action 同時跑，成次 build 用咗大約 53 分鐘（UBA 3190 秒）。
 
-## 第一次烘焙（2026-10-28，`e0c5ddc`）
+## 第一次烘焙（2026-10-28，`9c8fb4a`）
 
 `-run=HKBakeWorld` 喺 Sean 部機匯入 `data/characters/player.vrm` 時 crash（exit 3）。VRM4U `ConvertModel`、`ConvertRig`、`ConvertIKRig`、`ConvertMorphTarget` 都行完，`SK_player` build 成功；之後 `VRMConverter::ConvertPose()`（`VrmConvertPose.cpp:1424`）喺 `GWorld` spawn `ASkeletalMeshActor`，引擎 assert：`InMeshDesc.Scene && InMeshDesc.Scene->GetSkeletalMeshUpdater()`（`SkeletalRenderGPUSkin.cpp:673`，「Scene cannot be null when creating a SkeletalMeshObject」）。
 
@@ -197,7 +200,7 @@ Sean 部機 pull `46cd1b5` 之後再 build `HKFreeRoamEditor` Win64 Development�
 - 用 commandlet（`-run=HKBakeWorld`）烘焙喺 UE 5.8.4 會 assert：commandlet 冇 FScene 同 Slate，VRM4U 同 Interchange 匯入 skeletal mesh 時要用到。
 - 改用完整 editor 行同一個 script：`UnrealEditor.exe HKFreeRoam.uproject -ExecutePythonScript=<abs>\Content\Python\bake_hk_world.py -unattended`。
 - 結果：Meshes 4402，failed 0，cars 26，helicopters 5；角色 11/11 動畫 clip retarget 成功；地形 3025x2773。
-- 修正（73d88f2）：Landscape `Import()` 要用空 FGuid 做 key；UE 5.8 Interchange clip 名係 `<檔名><clip>` 冇分隔符。
+- 修正（d554bab）：Landscape `Import()` 要用空 FGuid 做 key；UE 5.8 Interchange clip 名係 `<檔名><clip>` 冇分隔符。
 - 未測：HLOD 未生成；未入 PIE 試玩；角色朝向同 spring bone 未睇；commandlet 烘焙仍然會 crash；成套 pytest 未喺 box 行（安裝被擋）。
 
 ## 畫質同量度（branch `perf/sm6-baseline`）
@@ -321,7 +324,7 @@ SM6 目標同路面非 Nanite 喺 `fix/road-collision`，呢個 branch 冇改嗰
 
 ### 海陸吻合度（extract 內，`python -m tools.pipeline.check_coast`）
 
-| 指標 | 之前（`9c84ded` 地形） | 之後 |
+| 指標 | 之前（`88c45dd` 地形） | 之後 |
 | --- | --- | --- |
 | OSM 海嘅頂點低過 0 米 | 72.71% | 99.69% |
 | OSM 海嘅頂點 ≤ −2 米 | 72.64% | 99.63% |
@@ -384,9 +387,9 @@ SM6 目標同路面非 Nanite 喺 `fix/road-collision`，呢個 branch 冇改嗰
 
 - pipeline exit 0，`ok=True`，tile 2371，三角形 2.83M。
 - `check_roads`、`check_map`、`check_coast` 全部通過；`pytest tools/tests` 54 項通過；pyflakes 冇錯。
-- 指標（`552e590` → 舊解法 → 今次）：
+- 指標（`9d41805` → 舊解法 → 今次）：
 
-| 指標 | 552e590 | 舊解法 | 今次 |
+| 指標 | 9d41805 | 舊解法 | 今次 |
 | --- | --- | --- | --- |
 | 設計高度路口差 最大 | – | 17.18 米 | 0 |
 | 設計高度路口差 >50 厘米 | – | 57.5% | 0% |
@@ -422,7 +425,7 @@ SM6 目標同路面非 Nanite 喺 `fix/road-collision`，呢個 branch 冇改嗰
 
 ## 上到車但係車唔郁（branch `fix/car-drive`，2026-11-03）
 
-Sean 部 PC 用 `54535be` build 同烘焙成功，撳 F 上到車，但係 HUD 一直 `0 km/h`，車身好似斜咗、浮喺路邊。
+Sean 部 PC 用 `57e68b5` build 同烘焙成功，撳 F 上到車，但係 HUD 一直 `0 km/h`，車身好似斜咗、浮喺路邊。
 
 ### 根本原因
 
