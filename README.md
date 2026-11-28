@@ -13,7 +13,7 @@
 
 `data/processed` 嘅 tile、高度圖、小地圖係生成嘅，**唔入 git**。新 clone 要先喺本機跑一次 `python tools/run_pipeline.py`（要先下載 `data/raw`，睇 `data/README.md`），先烘焙得到。入 git 嘅只有 `warp_lut.bin` 同 `golden_warp.csv`，見 `docs/LFS_BUDGET.md`。
 
-歷史改寫之後，commit `d1f36cb` 嘅 message 仍然寫住 `data: hk-bake13 tiles (v0.1.0 milestone)`，但嗰個 commit 入面已經冇咗啲 tiles，只剩低幾個細嘅 runtime 檔。完整嘅 bake13 tiles 只喺舊 repo（將會改名做 `hk-free-roam-game-archive`）嘅 `v0.1.0`（`bfe94c4c`，舊 commit `1160ce32`）。
+歷史改寫之後，commit `63b701b` 嘅 message 仍然寫住 `data: hk-bake13 tiles (v0.1.0 milestone)`，但嗰個 commit 而家只改 `warp_lut.bin`，已經冇咗啲 tiles。完整嘅 bake13 tiles 只喺舊 repo（將會改名做 `hk-free-roam-game-archive`）嘅 `v0.1.0`（`bfe94c4c`，舊 commit `1160ce32`）。
 
 ## 編譯同烘焙
 

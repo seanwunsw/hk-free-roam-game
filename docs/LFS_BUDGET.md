@@ -29,4 +29,4 @@ This repository was recreated without the generated map data. The old repository
 - Before a milestone tag, run `git lfs migrate info --everything` and confirm the totals above.
 - Keep cloud agents on `GIT_LFS_SKIP_SMUDGE=1` so they do not use bandwidth.
 
-The rewritten history no longer contains the hk-bake13 tiles. Commit `d1f36cb` still has the message `data: hk-bake13 tiles (v0.1.0 milestone)`, but that commit now holds only the small runtime files. The tiles themselves are in the archived repo's `v0.1.0` (`bfe94c4c`, originally `1160ce32`).
+The rewritten history no longer contains the hk-bake13 tiles. Commit `63b701b` still has the message `data: hk-bake13 tiles (v0.1.0 milestone)`, but that commit now only changes `warp_lut.bin`. The tiles themselves are in the archived repo's `v0.1.0` (`bfe94c4c`, originally `1160ce32`).
