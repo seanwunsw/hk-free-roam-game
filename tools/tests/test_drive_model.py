@@ -105,6 +105,7 @@ def test_targets_name_real_metrics():
             assert isinstance(bounds, list) and len(bounds) == 2
 
 
+@pytest.mark.skipif(not SPAWNS.exists(), reason="pipeline not run")
 def test_every_spawned_car_has_a_class_and_all_three_are_near_tuen_mun():
     data = _vehicles()
     ids = {car["id"] for car in json.loads(SPAWNS.read_text(encoding="utf-8"))["cars"]}
