@@ -106,8 +106,11 @@ def test_real_traffic_light_stands_on_its_pole_with_the_lenses_facing_east(tmp_p
     from tools.pipeline.glbutil import read_hkgm_primitives
 
     root = Path(__file__).resolve().parents[2]
-    if not list((root / "data" / "props" / "hk_traffic_light").glob("*.glb")):
+    glbs = list((root / "data" / "props" / "hk_traffic_light").glob("*.glb"))
+    if not glbs:
         pytest.skip("Sketchfab GLBs not downloaded")
+    if glbs[0].read_bytes()[:64].startswith(b"version https://git-lfs"):
+        pytest.skip("Sketchfab GLBs are Git LFS pointers (GIT_LFS_SKIP_SMUDGE)")
     assets = props.prepare_assets(root, tmp_path, log=lambda m: None)
     prim = read_hkgm_primitives(tmp_path / assets["hk_traffic_light"]["file"])[0]
     p = np.asarray(prim["positions"])
