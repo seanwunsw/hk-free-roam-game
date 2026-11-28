@@ -1,7 +1,12 @@
-*.glb filter=lfs diff=lfs merge=lfs -text
-*.r16 filter=lfs diff=lfs merge=lfs -text
-*.png filter=lfs diff=lfs merge=lfs -text
-*.hgt filter=lfs diff=lfs merge=lfs -text
-*.hgt.gz filter=lfs diff=lfs merge=lfs -text
-*.vrm filter=lfs diff=lfs merge=lfs -text
-*.fbx filter=lfs diff=lfs merge=lfs -text
+# Git LFS is only for hand-made binaries, listed by explicit path.
+# Generated map data (data/processed/**) is never in git or LFS; see docs/LFS_BUDGET.md.
+data/characters/**/*.vrm filter=lfs diff=lfs merge=lfs -text
+data/characters/animations/*.glb filter=lfs diff=lfs merge=lfs -text
+data/props/**/*.glb filter=lfs diff=lfs merge=lfs -text
+
+# Line endings: repo stores LF. Working tree is LF for these, CRLF for Windows scripts.
+*.json text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
