@@ -1,0 +1,29 @@
+name: repo-size
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          lfs: false
+      - name: Large-file and generated-data guard
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            python3 tools/check_repo_size.py --range "origin/${BASE_REF}"
+          else
+            python3 tools/check_repo_size.py --tree HEAD
+          fi
+      - name: Guard unit tests
+        run: |
+          python3 -m pip install --user pytest
+          python3 -m pytest tools/tests/test_check_repo_size.py -q

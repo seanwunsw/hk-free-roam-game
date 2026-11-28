@@ -1,0 +1,22 @@
+#!/bin/sh
+# Blocks generated data and oversize files. Install: cp .githooks/pre-commit .git/hooks/pre-commit
+# (not core.hooksPath: that would switch off the Git LFS hooks in .git/hooks).
+root=$(git rev-parse --show-toplevel) || exit 1
+script="$root/tools/check_repo_size.py"
+
+# Probe a working interpreter before exec. On Windows the Microsoft Store
+# alias for python3 (and sometimes python) is on PATH but exits non-zero and
+# opens the Store; exec'ing it would block every commit. Prefer `python` and
+# the Windows launcher `py -3`; try `python3` last.
+try_py() {
+	cmd=$1
+	shift
+	command -v "$cmd" >/dev/null 2>&1 || return 1
+	"$cmd" "$@" -c "import sys" >/dev/null 2>&1 || return 1
+	exec "$cmd" "$@" "$script" --staged
+}
+
+try_py python || try_py py -3 || try_py python3 || {
+	echo "pre-commit: Python not found, skipping tools/check_repo_size.py" >&2
+	exit 0
+}
