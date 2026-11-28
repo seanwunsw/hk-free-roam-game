@@ -5,9 +5,9 @@ This repository was recreated without the generated map data. The old repository
 ## Rules
 
 1. **Generated data is never committed**, in git or LFS: `data/processed/` (tiles, `terrain.r16`, ground texture, land mask, minimap, previews, processed props, logs), `data/raw/`, `UnrealProject/Content/` (except `Content/Python/`), engine build output and `Plugins/VRM4U`. Rebuild with `python tools/run_pipeline.py`.
-2. **Seven small runtime files in `data/processed/` stay tracked**: `warp_lut.bin`, `golden_warp.csv`, `manifest.json`, `spawns.json`, `spawn_roads.json`, `landmarks.json`, `road_names.json`. A local pipeline run rewrites them and the output can differ between machines (OSM extract date, library versions). Do not commit those changes unless the commit is about the map data.
+2. **Two small runtime files in `data/processed/` stay tracked**: `warp_lut.bin` and `golden_warp.csv`. `manifest.json`, `spawns.json`, `spawn_roads.json`, `landmarks.json` and `road_names.json` are generated with the tiles and are gitignored.
 3. **LFS is only for hand-made binaries**, listed by explicit path in `.gitattributes`: `data/characters/**/*.vrm`, `data/characters/animations/*.glb`, `data/props/**/*.glb`. Never add an extension rule.
-4. **A normal git file is at most 1 MiB** (`road_names.json` may be 4 MiB).
+4. **A normal git file is at most 1 MiB** (plain git files only).
 
 ## Budget
 

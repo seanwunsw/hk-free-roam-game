@@ -8,7 +8,7 @@
 - Visual Studio 2022 **17.14 或以上**，或者 Visual Studio 2026；「Game development with C++」（MSVC 最低 14.38、Windows SDK 最低 10.0.22621.0）
 - Git LFS
 
-`data/processed` 嘅高度圖、道路同建築物 glTF 同小地圖係生成嘅，唔入 git；`data/raw` 都唔入 git。烘焙之前要先喺本機跑 `python tools/run_pipeline.py`（睇 `data/README.md`）。入 git 嘅只有 `warp_lut.bin`、`golden_warp.csv`、`manifest.json`、`spawns.json`、`spawn_roads.json`、`landmarks.json`、`road_names.json`。
+`data/processed` 嘅高度圖、道路同建築物 glTF 同小地圖係生成嘅，唔入 git；`data/raw` 都唔入 git。烘焙之前要先喺本機跑 `python tools/run_pipeline.py`（睇 `data/README.md`）。入 git 嘅只有 `warp_lut.bin` 同 `golden_warp.csv`。`manifest.json`、`spawns.json`、`spawn_roads.json`、`landmarks.json`、`road_names.json` 同 tiles 一齊喺本機生成。
 
 ## 步驟
 

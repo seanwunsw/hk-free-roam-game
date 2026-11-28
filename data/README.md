@@ -49,4 +49,4 @@ python tools/hkwarp/convert.py --x-cm 0 --y-cm 0
 - `spawns.json`：玩家、車、停機坪。Z 係表面，烘焙器再加膠囊／車輪／機身偏移。
 - `landmarks.json`：地區 id、中文名、熱鍵、經緯度同已經算好嘅遊戲 XY。
 
-`data/processed` 入面除咗 `warp_lut.bin`、`golden_warp.csv`、`manifest.json`、`spawns.json`、`spawn_roads.json`、`landmarks.json`、`road_names.json` 之外，全部係生成嘅，已經 gitignore，用上面條命令喺本機重生。**唔好提交** tile、`terrain.r16`、小地圖或者 previews。Git LFS 只用喺手作嘅 `*.vrm`、動畫同 props `*.glb`（約 21 MB），預算同守衛見 `docs/LFS_BUDGET.md`。
+`data/processed` 入面除咗 `warp_lut.bin` 同 `golden_warp.csv` 之外，全部係生成嘅，已經 gitignore，用上面條命令喺本機重生。**唔好提交** tile、`terrain.r16`、小地圖或者 previews。Git LFS 只用喺手作嘅 `*.vrm`、動畫同 props `*.glb`（約 21 MB），預算同守衛見 `docs/LFS_BUDGET.md`。

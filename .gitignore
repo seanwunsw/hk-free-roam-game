@@ -51,8 +51,3 @@ UnrealProject/Plugins/**/Intermediate/
 data/processed/*
 !data/processed/warp_lut.bin
 !data/processed/golden_warp.csv
-!data/processed/road_names.json
-!data/processed/landmarks.json
-!data/processed/spawn_roads.json
-!data/processed/spawns.json
-!data/processed/manifest.json

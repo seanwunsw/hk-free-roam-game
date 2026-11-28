@@ -53,10 +53,16 @@ def test_unreal_python_scripts_are_not_blocked(tmp_path, monkeypatch):
     assert _run(repo, monkeypatch, ["--staged"]) == []
 
 
-def test_large_normal_file_is_blocked_but_road_names_may_be_2_mib(tmp_path, monkeypatch):
-    repo = _repo(tmp_path, {"docs/big.bin": b"\0" * (2 * 1024 * 1024), "data/processed/road_names.json": b"\0" * (2 * 1024 * 1024)})
+def test_large_normal_file_is_blocked(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, {"docs/big.bin": b"\0" * (2 * 1024 * 1024)})
     errors = _run(repo, monkeypatch, ["--staged"])
     assert len(errors) == 1 and errors[0].startswith("docs/big.bin")
+
+
+def test_untracked_runtime_json_is_blocked(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, {"data/processed/road_names.json": b"{}", "data/processed/spawns.json": b"{}"})
+    errors = _run(repo, monkeypatch, ["--staged"])
+    assert len(errors) == 2 and all("generated or machine-local" in e for e in errors)
 
 
 def test_lfs_pointer_outside_allow_list_is_blocked(tmp_path, monkeypatch):

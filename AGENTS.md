@@ -6,7 +6,7 @@ This repository is a fixed-layout Hong Kong free-roam prototype for Unreal Engin
 
 - `tools/` — Python pipeline. `python tools/run_pipeline.py` from the repo root rebuilds `data/processed`.
 - `data/config/world.json` — the only gameplay-scale config (warp knots, harbour, landscape, places).
-- `data/processed/` — pipeline output, mostly generated and gitignored (heightmap, glTF tiles, minimap, previews). Only seven small runtime files are tracked: `warp_lut.bin`, `golden_warp.csv`, `manifest.json`, `spawns.json`, `spawn_roads.json`, `landmarks.json`, `road_names.json`. Run `python tools/run_pipeline.py` before baking on a fresh clone.
+- `data/processed/` — pipeline output, mostly generated and gitignored (heightmap, glTF tiles, minimap, previews). Only two small runtime files are tracked: `warp_lut.bin` and `golden_warp.csv`. `manifest.json`, `spawns.json`, `spawn_roads.json`, `landmarks.json` and `road_names.json` are generated locally with the tiles. Run `python tools/run_pipeline.py` before baking on a fresh clone.
 - `data/raw/` — downloaded OSM and SRTM. Gitignored. URLs are in `data/README.md`.
 - `shared/hk_warp.h` — header-only LUT evaluator. Python writes the LUT; C++ does not duplicate the scale curves.
 - `UnrealProject/` — runtime gameplay and the editor bake commandlet. Runtime code must not generate the map.

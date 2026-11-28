@@ -29,11 +29,6 @@ MIB = 1024 * 1024
 PROCESSED_ALLOW = {
     "data/processed/warp_lut.bin",
     "data/processed/golden_warp.csv",
-    "data/processed/road_names.json",
-    "data/processed/landmarks.json",
-    "data/processed/spawn_roads.json",
-    "data/processed/spawns.json",
-    "data/processed/manifest.json",
 }
 BLOCKED_PREFIXES = (
     "data/raw/",
@@ -47,7 +42,7 @@ BLOCKED_PREFIXES = (
 )
 BLOCKED_ALLOW_PREFIXES = ("UnrealProject/Content/Python/",)
 SIZE_LIMIT = 1 * MIB
-SIZE_ALLOW = {"data/processed/road_names.json": 4 * MIB}
+SIZE_ALLOW: dict[str, int] = {}
 LFS_PATHS = (
     "data/characters/*.vrm",
     "data/characters/*/*.vrm",
