@@ -6,7 +6,7 @@ This repository is a fixed-layout Hong Kong free-roam prototype for Unreal Engin
 
 - `tools/` — Python pipeline. `python tools/run_pipeline.py` from the repo root rebuilds `data/processed`.
 - `data/config/world.json` — the only gameplay-scale config (warp knots, harbour, landscape, places).
-- `data/processed/` — committed bake inputs: heightmap, glTF tiles, spawns, warp LUT, minimap, previews.
+- `data/processed/` — pipeline output, mostly generated and gitignored (heightmap, glTF tiles, minimap, previews). Only seven small runtime files are tracked: `warp_lut.bin`, `golden_warp.csv`, `manifest.json`, `spawns.json`, `spawn_roads.json`, `landmarks.json`, `road_names.json`. Run `python tools/run_pipeline.py` before baking on a fresh clone.
 - `data/raw/` — downloaded OSM and SRTM. Gitignored. URLs are in `data/README.md`.
 - `shared/hk_warp.h` — header-only LUT evaluator. Python writes the LUT; C++ does not duplicate the scale curves.
 - `UnrealProject/` — runtime gameplay and the editor bake commandlet. Runtime code must not generate the map.
@@ -24,7 +24,7 @@ This repository is a fixed-layout Hong Kong free-roam prototype for Unreal Engin
 - Committed `DefaultEngine.ini` points at the engine template map so the editor opens before the bake. The bake rewrites the startup map to `/Game/Maps/HKWorld`.
 - Do not `ConstructorHelpers`-load `/Game/HK/Vehicles/SK_HKCar`. The baker assigns it; `BeginPlay` has a `LoadObject` fallback. `AHKCar`'s Chaos movement component has `bAutoRegister` off: registering it reads the wheel bones, so `RegisterVehicleMovement()` registers it only once the mesh has its asset. Never set the mesh through the class default object. Drive or read the running vehicle only through `LiveMovement()` (null until registered).
 - Parked helicopters disable gravity. Parked cars hold the handbrake. Neither should be simulated in a constructor.
-- `data/raw` stays untracked. Pipeline outputs are Git LFS (`*.glb`, `*.r16`, `*.png`). Character models are LFS too (`*.vrm`, `*.fbx`, `*.glb`); `docs/characters/player-concept.jpg` is a small normal file.
+- `data/raw` stays untracked and generated `data/processed` output is never committed, in git or LFS. Git LFS covers only hand-made binaries by explicit path (`data/characters/**/*.vrm`, `data/characters/animations/*.glb`, `data/props/**/*.glb`; see `.gitattributes`). `docs/characters/player-concept.jpg` is a small normal file. `tools/check_repo_size.py` enforces this; install the hook with `cp .githooks/pre-commit .git/hooks/pre-commit`. Budget: `docs/LFS_BUDGET.md`.
 - The player is data-driven: `data/config/player.json` picks the model; `HKBakePlayer::Bake` writes `/Game/HK/Player/DA_PlayerAvatar`; the character loads it in `BeginPlay` and falls back to the cube. Do not hard-code a model path in C++ and do not commit `.uasset` files for it.
 - No AnimBP. Locomotion is `UHKPlayerAnimInstance` and its proxy. Add a state by adding a clip to `player.json`, `UHKPlayerAvatar` and `BuildLayers`.
 - Ground offsets come from the capsule (`AHKFreeRoamCharacter::GetGroundLift`). Do not reintroduce fixed 110/130 cm lifts.

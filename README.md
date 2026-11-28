@@ -9,9 +9,11 @@
 - 上面個 Unreal Engine（DX12）
 - Visual Studio：**2022 要 17.14 或以上**（Epic 自己 build 安裝版用 17.14 + MSVC 14.44），或者 Visual Studio 2026（5.8 建議）。Workload「Game development with C++」
 - MSVC 最低 14.38（建議 14.44 至 14.50）；Windows SDK 最低 10.0.22621.0（預設 10.0.26100.0）。舊過呢啲，UBT 會一開始就報錯
-- Git LFS（`*.glb`、`*.r16`、`*.png`、`*.vrm`、`*.fbx` 用 LFS）
+- Git LFS（只用喺手作檔：`data/characters` 嘅 `*.vrm` 同動畫 `*.glb`、`data/props` 嘅 `*.glb`，合共約 21 MB）
 
-`data/processed` 已經係用真實 OSM 同 SRTM 生成嘅烘焙輸入，平常唔使再跑 Python。想重造先至睇 `data/README.md`。
+`data/processed` 嘅 tile、高度圖、小地圖係生成嘅，**唔入 git**。新 clone 要先喺本機跑一次 `python tools/run_pipeline.py`（要先下載 `data/raw`，睇 `data/README.md`），先烘焙得到。入 git 嘅只有 `warp_lut.bin` 等七個細檔，見 `docs/LFS_BUDGET.md`。
+
+歷史改寫之後，commit `d1f36cb` 嘅 message 仍然寫住 `data: hk-bake13 tiles (v0.1.0 milestone)`，但嗰個 commit 入面已經冇咗啲 tiles，只剩低幾個細嘅 runtime 檔。完整嘅 bake13 tiles 只喺舊 repo（將會改名做 `hk-free-roam-game-archive`）嘅 `v0.1.0`（`bfe94c4c`，舊 commit `1160ce32`）。
 
 ## 編譯同烘焙
 

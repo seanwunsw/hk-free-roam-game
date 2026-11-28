@@ -8,11 +8,11 @@
 - Visual Studio 2022 **17.14 或以上**，或者 Visual Studio 2026；「Game development with C++」（MSVC 最低 14.38、Windows SDK 最低 10.0.22621.0）
 - Git LFS
 
-`data/processed` 已經包含高度圖、道路、建築物 glTF、出生點同小地圖。`data/raw` 唔入 git。
+`data/processed` 嘅高度圖、道路同建築物 glTF 同小地圖係生成嘅，唔入 git；`data/raw` 都唔入 git。烘焙之前要先喺本機跑 `python tools/run_pipeline.py`（睇 `data/README.md`）。入 git 嘅只有 `warp_lut.bin`、`golden_warp.csv`、`manifest.json`、`spawns.json`、`spawn_roads.json`、`landmarks.json`、`road_names.json`。
 
 ## 步驟
 
-1. 用 Git LFS clone 呢個 repo。
+1. 用 Git LFS clone 呢個 repo，再喺本機跑 `python tools/run_pipeline.py` 生成 `data/processed`。
 2. 右鍵 `UnrealProject/HKFreeRoam.uproject` → Generate Visual Studio project files。
 3. 打開 solution，**Development Editor**，build **HKFreeRoamEditor**。
 4. 烘焙一次。把 `<UE>` 換成你安裝 `EngineAssociation` 嗰個引擎目錄：
