@@ -19,7 +19,32 @@ data/raw/N22E113.hgt.gz
 data/raw/N22E114.hgt.gz
 ```
 
-地圖 © OpenStreetMap contributors，以 ODbL 授權。地形係 NASA/USGS SRTM，經 AWS elevation-tiles-prod 攞。地政總署數碼地形模型冇用：https://data.gov.hk/en-data/dataset/hk-landsd-openmap-5-digital-terrain-model
+地圖 © OpenStreetMap contributors，以 ODbL 授權。地形係 NASA/USGS SRTM，經 AWS elevation-tiles-prod 攞。地政總署 5 米數碼地形模型同 Open3Dhk 三維數據用於 1:1 屯門試點，見下面「1:1 屯門（hkmap）」。署名同授權見 `data/ATTRIBUTION.md`。
+
+## 1:1 屯門（hkmap）
+
+Open3Dhk 嘅 zip 好大（每格 0.5–2 GB），**唔入 git 亦唔入 LFS**。repo 只放：
+
+- `data/manifest/regions/tuenmun-pilot.json`：試點 2×3 格（6-SW-1C、1D、6A、6B、6C、6D）。
+- `data/manifest/open3dhk.lock.json`：每格嘅大小、ETag 同 SHA-256。下載後對唔上就停。
+
+```bat
+tools\hkmap.bat doctor
+tools\hkmap.bat build
+tools\hkmap.bat status
+```
+
+- zip 放 `D:\HKData\raw\open3dhk\GLTF\`，工作檔放 `E:\HKWork\open3dhk\`。改路徑用 repo 根目錄嘅 `hkmap.local.toml`（已 gitignore）或者 `HK_RAW_DIR`／`HK_WORK_DIR`。
+- 已核對過嘅 zip 唔會再上網；斷咗會由 `.part` 續傳。
+- `build` = `fetch` + `extract` + `prepare`。重跑會跳過做完嘅步驟。
+- 改咗原點或者類別之後，要逐格 `tools\hkmap.bat clean --stage prepared --sheet 6-SW-1C --yes` 再 build。`clean` 只刪有 `.hkmap-owned` 標記嘅資料夾，唔會刪 zip。
+- 要用 `git clone` 攞 repo，唔好用 GitHub 嘅「Download ZIP」：ZIP 入面嘅 `.bat` 未必係 CRLF 換行，LF 嘅話 cmd.exe 可能讀錯 `goto`。clone 會按 `.gitattributes` 轉做 CRLF。
+- 第一次行會由 uv 下載 Python 3.12（大約 30 MB，放 `D:\HKData\uv\python`），要上網一次。程式本身 3.11+ 就得。
+- 只會解壓設定咗嘅 class（6 張試點 sheet 大約 2.3 GB，唔係成個 zip 嘅 9.4 GB）。
+- 政府 zip 入面真係冇嘅貼圖要列入 `data/manifest/open3dhk.known_issues.json`，用 1×1 灰色 PNG 頂住（`prepare --debug-missing` 用洋紅色，方便喺 UE 搵）。唔喺清單嘅缺圖會令 `prepare` 失敗。
+- 同一時間只可以行一個 hkmap（`E:\HKWork\open3dhk\hkmap.lock`）。D: 或者 E: 唔見咗會即刻停，唔會寫任何嘢。
+- 下載慢或者斷線會自動續傳；設定喺 `tools/hkmap/config.toml` 嘅 `[open3dhk.net]`。
+- `hkmap.bat` 喺 Windows 上**未測試**。第一次請先行 `tools\hkmap.bat doctor` 同 `status`（只讀）。
 
 ## 重跑
 
