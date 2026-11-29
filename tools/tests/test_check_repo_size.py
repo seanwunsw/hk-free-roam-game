@@ -140,3 +140,12 @@ def test_open3dhk_data_is_blocked_but_its_lock_and_regions_pass(tmp_path, monkey
     )
     errors = _run(repo, monkeypatch, ["--staged"])
     assert len(errors) == 2 and all(e.startswith("data/open3dhk/") for e in errors)
+
+
+def test_unknown_revision_is_a_one_line_error_not_a_traceback(tmp_path, monkeypatch, capsys):
+    repo = _repo(tmp_path, {"a.txt": "x"})
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
+    monkeypatch.chdir(repo)
+    assert guard.main(["--range", "no-such-rev"]) == 2
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "no-such-rev" in err and "Traceback" not in err

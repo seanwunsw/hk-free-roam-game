@@ -57,8 +57,16 @@ LFS_MAX_FILE = 32 * MIB
 POINTER_RE = re.compile(rb"\Aversion https://git-lfs\.github\.com/spec/v1\noid sha256:[0-9a-f]{64}\nsize (\d+)\n")
 
 
+class GitError(RuntimeError):
+    pass
+
+
 def git(*args: str) -> bytes:
-    return subprocess.run(["git", *args], check=True, stdout=subprocess.PIPE).stdout
+    r = subprocess.run(["git", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if r.returncode:
+        msg = r.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise GitError(f"git {' '.join(args[:2])} failed: {msg[0] if msg else f'exit {r.returncode}'}")
+    return r.stdout
 
 
 def entries_staged() -> list[tuple[str, str]]:
@@ -122,12 +130,16 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--range", metavar="BASE")
     g.add_argument("--tree", nargs="?", const="HEAD", metavar="REV")
     args = ap.parse_args(argv)
-    if args.staged:
-        errors = check(entries_staged(), budget=False)
-    elif args.range:
-        errors = check(entries_range(args.range), budget=False) + check(entries_tree("HEAD"), budget=True)
-    else:
-        errors = check(entries_tree(args.tree), budget=True)
+    try:
+        if args.staged:
+            errors = check(entries_staged(), budget=False)
+        elif args.range:
+            errors = check(entries_range(args.range), budget=False) + check(entries_tree("HEAD"), budget=True)
+        else:
+            errors = check(entries_tree(args.tree), budget=True)
+    except GitError as e:
+        print(f"check_repo_size: {e}", file=sys.stderr)
+        return 2
     for e in errors:
         print("check_repo_size:", e, file=sys.stderr)
     if errors:
