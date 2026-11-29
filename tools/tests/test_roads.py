@@ -43,9 +43,13 @@ def test_ue_sampling_uses_nw_se_diagonal():
     assert abs(float(sample_ue(h, 0.0, 0.0, 1.0, 1.0, 0.999999, 0.999999)) - 4.0) < 1e-4
 
 
-def test_quantize_r16_matches_4cm_steps():
-    q = quantize_r16(np.array([0.0, 0.019, 0.021, -2.03]))
-    assert np.allclose(q, [0.0, 0.0, 0.04, -2.04])
+def test_quantize_r16_matches_hk_wide_steps():
+    # 47750 cm / ScaleZ 212: 1.65625 cm steps, offset 477.5 m.
+    step = 0.0165625
+    q = quantize_r16(np.array([477.5, 477.5 + 0.008, 477.5 + 0.009, 0.0, -2.03, 2000.0, -100.0]))
+    assert np.allclose(q[:3], [477.5, 477.5, 477.5 + step])
+    assert np.all(np.abs(q[3:5] - np.array([0.0, -2.03])) <= step / 2 + 1e-12)
+    assert np.allclose(q[5:], [477.5 + 32767 * step, 477.5 - 32768 * step])  # clamped to the range
 
 
 def test_dual_carriageway_merges_into_one_wider_ribbon():

@@ -140,7 +140,7 @@ def main(argv=None) -> int:
     processed = Path(args.processed)
     ls, lon, lat = vertex_lonlat(processed)
     raw = np.fromfile(args.terrain or processed / "terrain.r16", dtype="<u2").reshape(ls["verts_y"], ls["verts_x"])
-    height = decode_r16(raw)
+    height = decode_r16(raw, ls.get("encoding"))
     is_land = LandMask(processed).is_land(lon, lat)
     import shapely
 

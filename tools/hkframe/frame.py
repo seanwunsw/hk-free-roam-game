@@ -11,8 +11,8 @@ Landscape height constants are fixed for all of Hong Kong, not derived per regio
 Landscape (and every re-bake) quantises heights the same way and LODs/edges line up:
     z_cm = landscape_z_offset_cm + (r16 - 32768) * landscape_scale_z / 128
 47750 cm and ScaleZ 212 give 1.656 cm per step over -65.2 .. 1020.2 mPD (HK is about -5 .. 960 m;
-Castle Peak next to Tuen Mun is about 583 m). The OSM/SRTM terrain.r16 still uses its own encoding
-(ScaleZ 512, sea level at 32768) until the TB terrain PR switches the encoder to these constants.
+Castle Peak next to Tuen Mun is about 583 m). tools/pipeline/surface.py encodes terrain.r16 with
+these constants and Unreal's ImportLandscape puts the actor at z = landscape_z_offset_cm.
 """
 
 from __future__ import annotations

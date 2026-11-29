@@ -12,39 +12,58 @@ from __future__ import annotations
 import numpy as np
 
 R16_ZERO = 32768
-R16_METRES_PER_UNIT = 0.04
-# The encoder actually in use (sea level at R16_ZERO, Landscape ScaleZ 512 -> 4 cm per unit, actor z 0).
-# world.json "frame" already carries the HK-wide 47750 cm / ScaleZ 212 the TB terrain PR switches to;
-# that PR changes these constants, manifest.landscape.encoding and ImportLandscape's z in one commit.
-R16_Z_SCALE_CM = 512
-R16_Z_OFFSET_CM = 0.0
+# HK-wide fixed landscape height encoding (world.json "frame"; tools/hkframe/frame.py):
+#   z_cm = R16_Z_OFFSET_CM + (r16 - R16_ZERO) * R16_Z_SCALE_CM / 128
+# 47750 cm / ScaleZ 212 -> 1.65625 cm per unit over -65.2 .. 1020.2 mPD. Every landscape uses the
+# same pair so neighbouring landscapes stitch; ImportLandscape puts the actor at z = R16_Z_OFFSET_CM.
+R16_Z_SCALE_CM = 212.0
+R16_Z_OFFSET_CM = 47750.0
+R16_METRES_PER_UNIT = R16_Z_SCALE_CM / 128.0 / 100.0
+R16_Z_OFFSET_M = R16_Z_OFFSET_CM / 100.0
+ENCODING_NAME = "hk_z47750_scalez212"
 
 
-def r16_encoding(z_scale_cm: float) -> dict:
-    """manifest.landscape.encoding: what terrain.r16 really uses. Fails if world.json's
-    landscape_z_scale_cm disagrees with the encoder constants."""
-    cm_per_unit = float(z_scale_cm) / 128.0
-    if float(z_scale_cm) != float(R16_Z_SCALE_CM) or abs(cm_per_unit / 100.0 - R16_METRES_PER_UNIT) > 1e-12:
+def r16_encoding(z_scale_cm: float, z_offset_cm: float) -> dict:
+    """manifest.landscape.encoding: what terrain.r16 really uses. Fails if world.json's frame
+    (landscape_scale_z, landscape_z_offset_cm) disagrees with the encoder constants."""
+    if float(z_scale_cm) != R16_Z_SCALE_CM or float(z_offset_cm) != R16_Z_OFFSET_CM:
         raise ValueError(
-            f"landscape_z_scale_cm {z_scale_cm} does not match the r16 encoder (ScaleZ {R16_Z_SCALE_CM}, {R16_METRES_PER_UNIT} m per unit)"
+            f"landscape ScaleZ {z_scale_cm} / z offset {z_offset_cm} cm do not match the r16 encoder "
+            f"(ScaleZ {R16_Z_SCALE_CM}, offset {R16_Z_OFFSET_CM} cm)"
         )
     return {
-        "name": f"sea{R16_ZERO}_scalez{R16_Z_SCALE_CM}",
+        "name": ENCODING_NAME,
         "height_mid": R16_ZERO,
-        "z_scale_cm": float(z_scale_cm),
+        "z_scale_cm": R16_Z_SCALE_CM,
         "z_offset_cm": R16_Z_OFFSET_CM,
-        "cm_per_height_unit": cm_per_unit,
+        "cm_per_height_unit": R16_Z_SCALE_CM / 128.0,
         "formula": "z_cm = z_offset_cm + (r16 - height_mid) * z_scale_cm / 128",
     }
 
 
-def decode_r16(raw: np.ndarray) -> np.ndarray:
-    return (raw.astype(np.float64) - R16_ZERO) * R16_METRES_PER_UNIT
+def height_range_m() -> tuple[float, float]:
+    return R16_Z_OFFSET_M - R16_ZERO * R16_METRES_PER_UNIT, R16_Z_OFFSET_M + (65535 - R16_ZERO) * R16_METRES_PER_UNIT
+
+
+def encode_r16(height_m: np.ndarray) -> np.ndarray:
+    """Heights in metres (mPD) to terrain.r16 units, clamped to the encodable range."""
+    units = (np.asarray(height_m, dtype=np.float64) - R16_Z_OFFSET_M) / R16_METRES_PER_UNIT + float(R16_ZERO)
+    return np.clip(np.rint(units), 0, 65535).astype("<u2")
+
+
+def decode_r16(raw: np.ndarray, encoding: dict | None = None) -> np.ndarray:
+    """terrain.r16 units to metres. With `encoding` (manifest.landscape.encoding) it decodes by the
+    manifest's numbers, so a stale manifest decodes the way Unreal would import it."""
+    if encoding is None:
+        mid, scale, offset = R16_ZERO, R16_Z_SCALE_CM, R16_Z_OFFSET_CM
+    else:
+        mid, scale, offset = float(encoding["height_mid"]), float(encoding["z_scale_cm"]), float(encoding["z_offset_cm"])
+    return (offset + (raw.astype(np.float64) - mid) * scale / 128.0) / 100.0
 
 
 def quantize_r16(height: np.ndarray) -> np.ndarray:
     """Round heights to what terrain.r16 stores, so samples match the engine."""
-    return np.clip(np.round(height / R16_METRES_PER_UNIT), -R16_ZERO, 65535 - R16_ZERO) * R16_METRES_PER_UNIT
+    return decode_r16(encode_r16(height))
 
 
 def sample_ue(height: np.ndarray, min_x: float, min_y: float, sx: float, sy: float, x, y) -> np.ndarray:

@@ -827,6 +827,18 @@ bool ImportLandscape(UWorld* World, const TSharedPtr<FJsonObject>& LandscapeObje
 	const double SpacingX = LandscapeObject->GetNumberField(TEXT("spacing_x_m"));
 	const double SpacingY = LandscapeObject->GetNumberField(TEXT("spacing_y_m"));
 	const double ZScale = LandscapeObject->GetNumberField(TEXT("z_scale_cm"));
+	// HK-wide height encoding (world.json "frame", tools/pipeline/surface.py):
+	// z_cm = z_offset_cm + (r16 - height_mid) * z_scale_cm / 128. UE landscapes are mid-grey (32768)
+	// at the actor's z, so the actor sits at z_offset_cm. A manifest without z_offset_cm predates the
+	// TB terrain encoder: refuse it rather than import every height 477.5 m too low.
+	double ZOffsetCm = 0.0;
+	double HeightMid = 0.0;
+	if (!LandscapeObject->TryGetNumberField(TEXT("z_offset_cm"), ZOffsetCm) || !LandscapeObject->TryGetNumberField(TEXT("height_mid"), HeightMid)
+		|| HeightMid != 32768.0 || ZScale <= 0.0)
+	{
+		UE_LOG(LogHK, Error, TEXT("manifest.landscape has no z_offset_cm / height_mid 32768 (old encoding?): re-run tools/run_pipeline.py"));
+		return false;
+	}
 	FString HeightName;
 	LandscapeObject->TryGetStringField(TEXT("heightmap"), HeightName);
 	if (VertsX < 2 || VertsY < 2 || QuadsPerSection != 63 || Sections != 1 || (VertsX - 1) % 63 != 0 || (VertsY - 1) % 63 != 0)
@@ -864,7 +876,7 @@ bool ImportLandscape(UWorld* World, const TSharedPtr<FJsonObject>& LandscapeObje
 	Landscape->LandscapeMaterial = Material;
 	Landscape->SetActorTransform(FTransform(
 		FRotator::ZeroRotator,
-		HKAxes::GameToUnreal(MinX, MaxY, 0.0),
+		HKAxes::GameToUnreal(MinX, MaxY, ZOffsetCm / 100.0),
 		FVector(SpacingX * 100.0, SpacingY * 100.0, ZScale)));
 
 	// Import() looks the data up under the final edit layer's key, which is an empty FGuid
@@ -885,7 +897,7 @@ bool ImportLandscape(UWorld* World, const TSharedPtr<FJsonObject>& LandscapeObje
 	Landscape->SetActorLabel(TEXT("HKLandscape"));
 	MarkSpatial(Landscape, nullptr, false);
 	Landscape->PostEditChange();
-	UE_LOG(LogHK, Display, TEXT("Landscape %dx%d, north-west corner at (%.0f, %.0f) m"), VertsX, VertsY, MinX, MaxY);
+	UE_LOG(LogHK, Display, TEXT("Landscape %dx%d, north-west corner at (%.0f, %.0f) m, z offset %.0f cm, ScaleZ %.0f"), VertsX, VertsY, MinX, MaxY, ZOffsetCm, ZScale);
 	return true;
 }
 
