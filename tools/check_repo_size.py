@@ -9,8 +9,8 @@ Standard library only. Three modes:
 
 Rules (docs/LFS_BUDGET.md explains why):
   1. Generated or machine-local paths are never committed: data/raw/, data/processed/ (except the
-     small runtime files in PROCESSED_ALLOW), UnrealProject/Content/ (except Content/Python/),
-     Binaries, Intermediate, Saved, DerivedDataCache, Plugins/VRM4U.
+     small runtime files in PROCESSED_ALLOW), data/open3dhk/ (LandsD 3D data), UnrealProject/Content/
+     (except Content/Python/), Binaries, Intermediate, Saved, DerivedDataCache, Plugins/VRM4U.
   2. A file that is not an LFS pointer may not exceed 1 MiB, except the paths in SIZE_ALLOW.
   3. LFS pointers are only allowed at the hand-made paths in LFS_PATHS (see .gitattributes).
   4. LFS budget for the whole tree: at most 20 files, 100 MiB in total, 32 MiB per file.
@@ -33,6 +33,7 @@ PROCESSED_ALLOW = {
 BLOCKED_PREFIXES = (
     "data/raw/",
     "data/processed/",
+    "data/open3dhk/",
     "UnrealProject/Content/",
     "UnrealProject/Binaries/",
     "UnrealProject/Intermediate/",

@@ -51,3 +51,9 @@ UnrealProject/Plugins/**/Intermediate/
 data/processed/*
 !data/processed/warp_lut.bin
 !data/processed/golden_warp.csv
+
+# tools/hkmap: per-machine overrides, and any Open3Dhk data that lands in the tree by mistake.
+# Open3Dhk zips live in D:\HKData\raw and working files in E:\HKWork, never in git or LFS.
+hkmap.local.toml
+data/open3dhk/
+data/manifest/*.tmp

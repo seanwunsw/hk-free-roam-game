@@ -1,0 +1,53 @@
+# Defaults for tools/hkmap. Override per machine in hkmap.local.toml at the repo root
+# (gitignored) or with the environment variables named below.
+
+[paths]
+raw_dir  = "D:/HKData/raw"    # downloaded zips (HDD is fine, sequential I/O)  env HK_RAW_DIR
+work_dir = "E:/HKWork"        # extract + prepare output (SSD)                  env HK_WORK_DIR
+ue_root  = "E:/UE_5.8"        # used by `doctor` only                           env HK_UE_ROOT
+
+[frame]
+# 1:1 game frame: game metres = HK1980 Grid (EPSG:2326) minus this origin.
+# Shared corner of sheets 6-SW-1C/1D/6A/6B, 211 m from the TuenMun_0 spawn.
+# Changing it means re-running `prepare` and re-baking.
+origin_e = 815750.0
+origin_n = 828800.0
+
+[open3dhk]
+url_template = "https://download.map.gov.hk/api/3d-zip/{fmt}/{sheet}.zip?key={key}"
+# Public key published by https://3d.map.gov.hk (setting.js) and the CSDI sheet index.
+# Not a secret. env HK_OPEN3DHK_KEY
+key = "ad5940a63bd344c48b0351ef1c7a905e"
+format = "GLTF"
+lock = "data/manifest/open3dhk.lock.json"
+regions_dir = "data/manifest/regions"
+default_region = "tuenmun-pilot"
+# Classes copied to the prepared tree. TERRAIN(TB) is kept as a height reference.
+classes = ["BUILDING", "INFRASTRUCTURE", "WATERBODY", "TERRAIN(TB)"]
+# One download at a time: two parallel streams were slower than one in testing.
+jobs = 1
+# Images LandsD's zips really lack; prepare fails on any missing image not listed here.
+known_issues = "data/manifest/open3dhk.known_issues.json"
+
+[open3dhk.net]
+# A connection averaging under min_rate bytes/s over stall_window seconds, or silent for
+# idle_timeout seconds, is dropped and resumed on a new one; max_stalls in a row fail the sheet
+# (.part kept); a connection closed before the body is complete counts too. max_connections
+# bounds GETs per sheet per run. retries: consecutive transport/5xx failures without 1 MiB of progress.
+min_rate = 50000
+stall_window = 60
+idle_timeout = 20
+max_stalls = 8
+max_connections = 200
+retries = 6
+head_timeout = 60
+
+[prepare]
+# Colour of the 1x1 PNG that stands in for a known-missing image. `prepare --debug-missing`
+# uses magenta (ff00ff) instead so they are easy to find in UE.
+missing_image_rgb = "808080"
+
+[limits]
+min_free_disk_gb_raw = 10
+min_free_disk_gb_work = 8   # extract keeps only the configured classes (6 pilot sheets: 2.3 GB)
+min_free_ram_gb = 2.5

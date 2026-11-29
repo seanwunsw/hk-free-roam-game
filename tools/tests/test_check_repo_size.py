@@ -126,3 +126,17 @@ def test_lfs_paths_cover_every_gitattributes_lfs_pattern():
         "UnrealProject/Content/foo.uasset",
     ):
         assert not guard.lfs_allowed(path), path
+
+
+def test_open3dhk_data_is_blocked_but_its_lock_and_regions_pass(tmp_path, monkeypatch):
+    repo = _repo(
+        tmp_path,
+        {
+            "data/open3dhk/GLTF/6-SW-6B.zip": b"PK",
+            "data/open3dhk/extract/6-SW-6B/BUILDING/B1/B1.gltf": "{}",
+            "data/manifest/open3dhk.lock.json": "{}\n",
+            "data/manifest/regions/tuenmun-pilot.json": "{}\n",
+        },
+    )
+    errors = _run(repo, monkeypatch, ["--staged"])
+    assert len(errors) == 2 and all(e.startswith("data/open3dhk/") for e in errors)
