@@ -1,5 +1,6 @@
 {
   "name": "tuenmun-pilot",
   "description": "2x3 Open3Dhk sheets around Tuen Mun; origin at the 1C/1D/6A/6B corner (E 815750, N 828800).",
-  "sheets": ["6-SW-1C", "6-SW-1D", "6-SW-6A", "6-SW-6B", "6-SW-6C", "6-SW-6D"]
+  "sheets": ["6-SW-1C", "6-SW-1D", "6-SW-6A", "6-SW-6B", "6-SW-6C", "6-SW-6D"],
+  "bounds_hk80": {"min_e": 815000.0, "min_n": 827600.0, "max_e": 816500.0, "max_n": 829400.0}
 }

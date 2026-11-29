@@ -9,7 +9,7 @@ Standard library only. Three modes:
 
 Rules (docs/LFS_BUDGET.md explains why):
   1. Generated or machine-local paths are never committed: data/raw/, data/processed/ (except the
-     small runtime files in PROCESSED_ALLOW), data/open3dhk/ (LandsD 3D data), UnrealProject/Content/
+     files in PROCESSED_ALLOW, now none), data/open3dhk/ (LandsD 3D data), UnrealProject/Content/
      (except Content/Python/), Binaries, Intermediate, Saved, DerivedDataCache, Plugins/VRM4U.
   2. A file that is not an LFS pointer may not exceed 1 MiB, except the paths in SIZE_ALLOW.
   3. LFS pointers are only allowed at the hand-made paths in LFS_PATHS (see .gitattributes).
@@ -26,10 +26,9 @@ import sys
 
 MIB = 1024 * 1024
 
-PROCESSED_ALLOW = {
-    "data/processed/warp_lut.bin",
-    "data/processed/golden_warp.csv",
-}
+# Generated files under data/processed/ that may be tracked. Empty since the 1:1 HK1980 frame
+# replaced the warp LUT: the frame golden lives in tools/tests/fixtures/.
+PROCESSED_ALLOW: frozenset[str] = frozenset()
 BLOCKED_PREFIXES = (
     "data/raw/",
     "data/processed/",

@@ -38,8 +38,14 @@ def _run(repo: Path, monkeypatch, mode: list[str]) -> list[str]:
 
 
 def test_small_files_and_hand_made_lfs_pass(tmp_path, monkeypatch):
-    repo = _repo(tmp_path, {"tools/a.py": "x = 1\n", "data/characters/player.vrm": POINTER % (17 * 1024 * 1024), "data/processed/warp_lut.bin": b"\0" * 1000})
+    repo = _repo(tmp_path, {"tools/a.py": "x = 1\n", "data/characters/player.vrm": POINTER % (17 * 1024 * 1024), "tools/tests/fixtures/golden.csv": b"0" * 1000})
     assert _run(repo, monkeypatch, ["--staged"]) == []
+
+
+def test_old_warp_lut_is_now_blocked(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, {"data/processed/warp_lut.bin": b"\0" * 1000})
+    errors = _run(repo, monkeypatch, ["--staged"])
+    assert len(errors) == 1 and "generated or machine-local" in errors[0]
 
 
 def test_generated_tiles_are_blocked_even_when_small(tmp_path, monkeypatch):

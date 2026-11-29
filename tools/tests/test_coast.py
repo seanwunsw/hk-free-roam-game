@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
 shapely = pytest.importorskip("shapely")
 
 from tools.pipeline import coast  # noqa: E402
-from tools.pipeline.check_coast import agreement  # noqa: E402
+from tools.pipeline.check_coast import agreement, offshore_gate  # noqa: E402
 
 PROCESSED = ROOT / "data" / "processed"
 
@@ -68,18 +68,23 @@ def test_agreement_counts_both_directions():
     not (PROCESSED / "land_mask.json").exists() or not (PROCESSED / "logs" / "report.json").exists(),
     reason="pipeline not run",
 )
-def test_processed_terrain_follows_osm_coast_and_harbour_stays_wide():
+def test_processed_terrain_follows_osm_coast():
     report = json.loads((PROCESSED / "logs" / "report.json").read_text(encoding="utf-8"))
     coast_report = report["coast"]
-    assert coast_report["sea_below_seabed_pct"] >= 99.0
+    off = coast_report["offshore"]
+    assert off["offshore_vertices"] >= 500 and off["offshore_below_seabed_pct"] >= 99.0
+    assert off["fail_direction_R"] <= 0.3
+    assert all(r is None or (r != "inf" and r <= 2.0) for r in off["opposite_octant_ratio"].values())
+    assert off["ok"]
     assert coast_report["land_above_0_pct"] >= 99.0
     assert not coast_report["spawns_over_sea"]
     mask = coast.LandMask(PROCESSED)
-    # Central, TST, Hung Hom are land; the harbour off Hung Hom/Causeway Bay (the old SRTM land bridge) is sea.
-    assert mask.is_land(114.158, 22.282) and mask.is_land(114.171, 22.297) and mask.is_land(114.188, 22.303)
-    assert not mask.is_land(114.190, 22.291) and not mask.is_land(114.168, 22.288)
-    config = json.loads((ROOT / "data" / "config" / "world.json").read_text(encoding="utf-8"))
-    assert coast_report["harbour_clearance"]["min_m"] >= config["min_harbour_width_m"]
+    # The mask covers the frame region plus margin (tuenmun-pilot): the TuenMun_0 pin is land,
+    # and the region has some OSM sea (Tuen Mun River channel / Castle Peak Bay side).
+    assert mask.is_land(113.977785, 22.396457)
+    manifest = json.loads((PROCESSED / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["frame"]["region"] == report["frame_checks"]["region"]
+    assert 0.0 < float(np.mean(mask.grid)) < 1.0
 
 
 def test_roads_over_open_sea_become_fixed_decks():
@@ -101,3 +106,46 @@ def test_roads_over_open_sea_become_fixed_decks():
     assert decks[0]["xy"][0, 0] < 110 and decks[0]["xy"][-1, 0] > 290
     assert np.all(decks[0]["deck_fixed"] >= 2.0)
     assert {r["mode"] for r in out} == {"tunnel", "bridge"}
+
+
+def _channel(n=120, width=60, spacing=1.0):
+    """A north-south channel of sea `width` cells wide through land; seabed -10 m."""
+    is_land = np.ones((n, n), dtype=bool)
+    lo = (n - width) // 2
+    is_land[:, lo : lo + width] = False
+    height = np.where(is_land, 5.0, -10.0)
+    return height, is_land, lo
+
+
+def test_offshore_gate_ignores_a_symmetric_shore_band():
+    height, is_land, lo = _channel()
+    # Both banks too high for 10 m (smoothing/seawall): fails near shore only, on both sides.
+    height[:, lo : lo + 10] = 0.5
+    height[:, lo + 50 : lo + 60] = 0.5
+    out = offshore_gate(height, is_land, 1.0, 1.0)
+    assert out["offshore_vertices"] >= 500 and out["offshore_below_seabed_pct"] == 100.0
+    assert out["fail_direction_R"] < 0.05
+    assert out["ok"]
+
+
+def test_offshore_gate_catches_a_one_sided_shift():
+    height, is_land, lo = _channel()
+    # A frame shift: the west bank is 15 m too far into the sea, the east bank is fine.
+    height[:, lo : lo + 15] = 0.5
+    out = offshore_gate(height, is_land, 1.0, 1.0)
+    assert out["offshore_below_seabed_pct"] == 100.0  # the offshore share alone would pass
+    assert out["fail_direction_R"] > 0.9
+    assert not out["ok"]
+
+
+def test_offshore_gate_needs_enough_offshore_sea_and_uses_metres():
+    height, is_land, _ = _channel(width=30)
+    assert not offshore_gate(height, is_land, 1.0, 1.0)["ok"]  # nothing is 20 m from shore
+    assert offshore_gate(height, is_land, 8.0, 8.0)["offshore_vertices"] > 0  # same grid at 8 m spacing
+
+
+def test_offshore_gate_fails_deep_water_too_shallow():
+    height, is_land, lo = _channel()
+    height[:, lo + 25 : lo + 35] = -1.0
+    out = offshore_gate(height, is_land, 1.0, 1.0)
+    assert out["offshore_below_seabed_pct"] < 99.0 and not out["ok"]

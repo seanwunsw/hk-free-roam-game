@@ -11,7 +11,6 @@ Vertex colour channels read by M_Road: R = lane markings on, G = paving
 
 from __future__ import annotations
 
-import math
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -341,7 +340,7 @@ def pavement_bands(roads: list[dict], blockers: Blockers, surface_at, land_min: 
     return mesh, {"segments": total, "kept": kept, "length_m": float(kept * 4.0)}
 
 
-def walkway_mesh(warp, walks: list[dict], blockers: Blockers, surface_at, land_min: float = 0.3, bounds=None) -> tuple[dict | None, dict]:
+def walkway_mesh(frame, walks: list[dict], blockers: Blockers, surface_at, land_min: float = 0.3, bounds=None) -> tuple[dict | None, dict]:
     """Ground walkways (footway, pedestrian, steps) draped on the final surface,
     with segments on roads, pavements, junctions, buildings or water dropped."""
     from tools.pipeline.geometry import walk_game_width
@@ -353,13 +352,10 @@ def walkway_mesh(warp, walks: list[dict], blockers: Blockers, surface_at, land_m
         return None, {"ways": 0}
     lon = np.concatenate([w["ll"][:, 0] for w in walks])
     lat = np.concatenate([w["ll"][:, 1] for w in walks])
-    gx, gy = warp.lonlat_to_game_m(lon, lat)
+    gx, gy = frame.lonlat_to_game_m(lon, lat)
     sizes = np.cumsum([len(w["ll"]) for w in walks])[:-1]
     lines = [np.column_stack(p) for p in zip(np.split(gx, sizes), np.split(gy, sizes))]
-    mids = np.array([line[len(line) // 2] for line in lines])
-    rx, ry = warp.game_to_real_m(mids[:, 0], mids[:, 1])
-    sx, sy = warp.axis_scales(rx, ry)
-    for walk, line, ax, ay in zip(walks, lines, np.atleast_1d(sx), np.atleast_1d(sy)):
+    for walk, line in zip(walks, lines):
         if bounds is not None:
             lo, hi = line.min(axis=0), line.max(axis=0)
             if hi[0] < bounds[0] or lo[0] > bounds[2] or hi[1] < bounds[1] or lo[1] > bounds[3]:
@@ -367,12 +363,7 @@ def walkway_mesh(warp, walks: list[dict], blockers: Blockers, surface_at, land_m
         xy = resample(line, WALK_STEP_M)
         if len(xy) < 2:
             continue
-        seg = np.diff(xy, axis=0)
-        length = np.hypot(seg[:, 0], seg[:, 1])
-        nx = -seg[:, 1] / np.maximum(length, 1e-9)
-        ny = seg[:, 0] / np.maximum(length, 1e-9)
-        perp = math.sqrt(float(np.mean((ax * nx) ** 2 + (ay * ny) ** 2)))
-        half = 0.5 * walk_game_width(walk["highway"], perp)
+        half = 0.5 * walk_game_width(walk["highway"], 1.0)  # 1:1 frame: real width
         nrm = left_normals(xy)
         left = xy + nrm * half
         right = xy - nrm * half
