@@ -11,7 +11,19 @@ Commit ids before 2026-11-28 were rewritten when generated map data was removed.
 - `tools/hkframe/hk80.py` 同 `shared/hk_frame.h` 對 `golden_hk80.csv`（1,186 點，固定 PROJ pipeline）：正向最大 0.356 mm、反向 0.104 mm、來回 0.205 mm。C++ 用 zig c++（clang）`-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror` 編譯同跑過；**MSVC 同 UE 未編譯過**，`HKGameInstance` 讀 `manifest.frame` 嘅 runtime 未跑過。
 - `python tools/run_pipeline.py`（box，約 50 秒）exit 0，`ok: true`：出生點 (−2.9, −214.4) m，離 TuenMun_0 釘 20.6 m，車 23.6 m 喺路上（`frame_checks` 門檻 30 m）；1,124 棟、1,190 條路、83 個 tile。
 - 海岸門檻改咗（Sean 2026-11-29 14:21 批）：離岸 ≥20 m 嘅海 ≥99% 低過 −2 m（樣本 ≥500），加方向檢查（R ≤0.3、相對方向失敗率 ≤2 倍）。而家 100%（n 1,075），R 0.026，E/W 1.09、N/S 1.02、NW/SE 1.06。舊門檻（全部海格）係 86.3%，唔過嘅格全部喺岸邊（岸邊帶 71.8%，只報）。
-- `manifest.landscape.encoding` 寫明 r16 實際編碼（`sea32768_scalez512`）；`world.json.frame` 嘅 47750 / 212 要等 TB 地形 PR 先用。
+- `manifest.landscape.encoding` 寫明 r16 實際編碼（PR C 之後係 `hk_z47750_scalez212`，見下面）。
+
+## Open3Dhk TB 地形（PR C，2026-11-29，box 跑）
+
+- region 入面 6 幅（6-SW-1C/1D/6A/6B/6C/6D）嘅地面改用地政總署 Open3Dhk `TERRAIN(TB)` 網格，1 m 間距（`tools/pipeline/terrain_tb.py`）；region 外面嘅 350 m 邊仍然係 SRTM，加咗 region 嘅 TB − SRTM 陸地中位數偏移（−3.5 m），喺 TB 邊 30 m 內混合。
+- 接縫：每格由「名義上包住佢嗰幅」出，邊界線取平均；|δ| > 5 cm 嘅位置兩邊各 8 m 線性 feather。6A|6C 源數據最大 0.337 m（政府數據本身嘅級），feather 23 格、斜度 2.11 cm/m；其餘 6 條 ≤5 cm。門檻（REBUILD v1：剩低 ≤5 cm、斜度 ≤3 cm/m）過；GSE 嘅 S1–S4 未採用。
+- 高度編碼轉咗做全港固定值：`z_cm = 47750 + (r16 − 32768) × 212 / 128`（每級 1.656 cm，−65.2 … 1020.2 mPD）。encoder、`manifest.landscape`（`z_offset_cm`、`encoding`）同 `ImportLandscape`（actor z = `z_offset_cm`，ScaleZ 212）一齊改；舊 manifest 冇 `z_offset_cm` 會拒絕匯入。world.json 拎走咗 `landscape_z_scale_cm` 512。
+- Landscape：2206 × 2521 頂點，間距正好 1 m（35 × 40 components），`terrain.r16` 11,122,652 bytes。pipeline 76 秒，峰值 RAM 1.7 GB。
+- decode 對源：用 manifest 嘅數 decode `terrain.r16`，喺冇被混合、feather、夾或者挖路改過嘅 1,445,600 個 TB 頂點（TB 嘅 53%），最大誤差 0.828 cm（半級 0.828 cm）。
+- 路、出生點、水喺 TB 上面：地面路中線減 TB 中位數 0.18 m、p90 0.47 m；出生點 0.07 m；內陸水 0.15 m（水面抬高 15 cm）。出生點離 TuenMun_0 釘 20.6 m，車 23.6 m，喺路上。
+- **海岸門檻唔過（`report.ok = false`）**：離岸 ≥20 m 嘅海 100%（n 68,636），R 0.11，但 N/S 失敗率比例 10.9（S 18.2% 對 N 1.7%），超過 2。2,420 個唔過嘅格全部係挖路時路肩抬高咗嘅海堤邊（離岸 ≤3 m，屯門河兩岸），挖路之前嘅地形係 0 格唔過。點處理要 Sean 決定。
+- TB 喺 OSM 海入面有 101,687 個頂點（屯門河河道，TB 中位數 +0.82 mPD）；海陸照用 OSM，所以河道壓到 −2 m 以下。
+- **未測**：UE 匯入新 r16（actor z、ScaleZ 212、1 m 間距 Landscape 嘅記憶體同 streaming）、MSVC 編譯、PIE。
 
 ## 里程碑
 

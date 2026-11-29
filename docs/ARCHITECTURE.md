@@ -2,7 +2,7 @@
 
 三步，中間冇第四步。
 
-1. **Python**（`tools/run_pipeline.py`）讀 OSM 同 SRTM，用 `data/config/world.json` 嘅 `frame`（1:1 HK1980）投影同裁切到 region，寫 `data/processed`。
+1. **Python**（`tools/run_pipeline.py`）讀 OSM、Open3Dhk TB 地形（`tools/hkmap prepare` 嘅輸出）同 SRTM，用 `data/config/world.json` 嘅 `frame`（1:1 HK1980）投影同裁切到 region，寫 `data/processed`。
 2. **編輯器烘焙**（`UHKBakeWorldCommandlet`，`-run=HKBakeWorld`，或者 `UHKBakeLibrary::BakeWorld`）讀中間檔，一次過放 Landscape、道路、建築物、水、車、直升機同停機坪入 World Partition 關卡。
 3. **Runtime** 只做玩法：行、上車、Chaos 車、直升機、HUD、傳送。唔會再生成地圖。
 
@@ -18,7 +18,7 @@ WGS84 ↔ HK1980 用閉式公式：WGS84 → ECEF → 反向 Helmert 7 參數（
 
 遊戲 +X 東、+Y 北，米。Unreal 係左手座標厘米：X 東、Y 南、Z 向上，即係 `ue = (東, −北, 上) × 100`。所有轉換都經 `HKAxes.h`（C++）同 `game_m_to_unreal_cm`（Python）；直接將北放落 +Y 會令成個城市東西鏡像。
 
-Landscape 高度常數係全港固定（`frame.landscape_z_offset_cm` 47750、`frame.landscape_scale_z` 212，每級 1.66 cm，−65 … 1020 mPD），唔會按 region 計，咁唔同 Landscape 同每次重新 bake 都用同一個量化。而家 OSM/SRTM 嘅 `terrain.r16` 仲用舊編碼（ScaleZ 512、海平面 = 32768），等 TB 地形嗰個 PR 先轉用呢兩個常數。
+Landscape 高度常數係全港固定（`frame.landscape_z_offset_cm` 47750、`frame.landscape_scale_z` 212，每級 1.66 cm，−65 … 1020 mPD），唔會按 region 計，咁唔同 Landscape 同每次重新 bake 都用同一個量化。`terrain.r16` 用呢兩個常數編碼（`tools/pipeline/surface.py`），`ImportLandscape` 將 Landscape actor 放喺 z = 47750 cm、ScaleZ 212。
 
 ## 地圖內容
 
@@ -36,7 +36,7 @@ Landscape 高度常數係全港固定（`frame.landscape_z_offset_cm` 47750、`f
 
 glTF 係 Y-up 米（X 東、Y 上、Z 北）。檔尾 HKGM chunk 寫住 BIN 入面每個 primitive 嘅 byte offset，烘焙器唔靠 Interchange 嚟猜軸。轉去 Unreal 厘米時用 `(x, −z, y) × 100`，再按每個三角形嘅幾何法線決定要唔要交換索引。`terrain.r16` 第 0 行係南邊；烘焙時倒轉行次序，Landscape 放喺北邊界 `Y = −max_y × 100`。
 
-Landscape：3025×2773 頂點，每 section 63 quad、每 component 1 section，即 48×44 components。`terrain.r16` 小端 uint16，第 0 行係南。中間值 32768 係海平面，Z scale 512 厘米，即每單位 4 厘米。Landscape、海平面、水 physics volume、車同直升機唔空間卸載（車同直升機係 always loaded，唔會因為 cell 卸載而被刪走）；建築、路同停機坪先至卸載。無人嘅車腳下冇地面（路未載入）時會關重力，唔會跌到 KillZ。重新烘焙會先刪舊 `HKWorld.umap` 同 `__ExternalActors__`／`__ExternalObjects__/Maps/HKWorld`。Loading range 目標 250000 厘米（2.5 公里）。HLOD layer 係 Instancing，但 proxy mesh 要另外跑 World Partition HLOD builder，呢份烘焙唔生成。
+Landscape：試點 2206×2521 頂點，間距正好 1 米，每 section 63 quad、每 component 1 section，即 35×40 components。`terrain.r16` 小端 uint16，第 0 行係南；`z_cm = 47750 + (v − 32768) × 212 / 128`，每單位 1.656 厘米。region 嘅 Open3Dhk sheet 入面係 TB 網格，外邊係 SRTM（`tools/pipeline/terrain_tb.py`）。Landscape、海平面、水 physics volume、車同直升機唔空間卸載（車同直升機係 always loaded，唔會因為 cell 卸載而被刪走）；建築、路同停機坪先至卸載。無人嘅車腳下冇地面（路未載入）時會關重力，唔會跌到 KillZ。重新烘焙會先刪舊 `HKWorld.umap` 同 `__ExternalActors__`／`__ExternalObjects__/Maps/HKWorld`。Loading range 目標 250000 厘米（2.5 公里）。HLOD layer 係 Instancing，但 proxy mesh 要另外跑 World Partition HLOD builder，呢份烘焙唔生成。
 
 ## 玩法物件
 

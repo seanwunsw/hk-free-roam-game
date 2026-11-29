@@ -95,7 +95,7 @@ python tools/hkframe/convert.py --x-cm 1719 --y-cm 20952
 
 ## 資料出處
 
-地圖 © OpenStreetMap contributors，ODbL。角色、動畫同 VRM4U 嘅授權同署名見 [data/characters/CREDITS.md](data/characters/CREDITS.md)。地形係 NASA/USGS SRTM 1 arc-second（AWS elevation-tiles-prod），唔係地政總署 DTM。詳情同限制見 `docs/STATUS.md` 同 `docs/ARCHITECTURE.md`。
+地圖 © OpenStreetMap contributors，ODbL。角色、動畫同 VRM4U 嘅授權同署名見 [data/characters/CREDITS.md](data/characters/CREDITS.md)。地形：region 入面係地政總署 Open3Dhk `TERRAIN(TB)`，外邊係 NASA/USGS SRTM 1 arc-second（AWS elevation-tiles-prod）。詳情同限制見 `docs/STATUS.md` 同 `docs/ARCHITECTURE.md`。
 
 ## 已知、未玩過
 
