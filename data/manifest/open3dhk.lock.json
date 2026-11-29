@@ -1,0 +1,41 @@
+{
+ "sheets": {
+  "GLTF/6-SW-1C": {
+   "bytes": 1124243389,
+   "etag": "\"430297bd-649073a1a1470\"",
+   "last_modified": "Fri, 23 Jan 2026 05:14:08 GMT",
+   "sha256": "b3a0b93da1c8f4cda56f66442ed3a547ed1a2df34b5ceb91483f42095a8af9db"
+  },
+  "GLTF/6-SW-1D": {
+   "bytes": 907909884,
+   "etag": "\"361d9afc-649075688e85b\"",
+   "last_modified": "Fri, 23 Jan 2026 05:22:05 GMT",
+   "sha256": "ac5f2976c150c53194b1d317d69c387432df7c539550fdc042cafcbcff9e7e5d"
+  },
+  "GLTF/6-SW-6A": {
+   "bytes": 837775509,
+   "etag": "\"31ef7095-64908bc42b3d4\"",
+   "last_modified": "Fri, 23 Jan 2026 07:02:07 GMT",
+   "sha256": "2cf18f8cd67cab80bf369fbcd9c51c893acd162e793508bb4d61cdb50cc12b69"
+  },
+  "GLTF/6-SW-6B": {
+   "bytes": 551804445,
+   "etag": "\"20e3de1d-64908cc9e37d0\"",
+   "last_modified": "Fri, 23 Jan 2026 07:06:41 GMT",
+   "sha256": "81c1a3dce3e13913099d4d4f0016d4425b67c0c83868fc357fcb184bf4b3c007"
+  },
+  "GLTF/6-SW-6C": {
+   "bytes": 667139704,
+   "etag": "\"27c3be78-64908dd7a51dd\"",
+   "last_modified": "Fri, 23 Jan 2026 07:11:24 GMT",
+   "sha256": "84dc1db7f560af23cae5b9048b4ede3c20329cf204e3c3f28d8a55a2f761e046"
+  },
+  "GLTF/6-SW-6D": {
+   "bytes": 1954666038,
+   "etag": "\"7481d636-649091e487f02\"",
+   "last_modified": "Fri, 23 Jan 2026 07:29:31 GMT",
+   "sha256": "08530b891d0bce98f57897eff9ede21d669f6e968a2fc50da37266f241f79676"
+  }
+ },
+ "source": "LandsD Open3Dhk individualised models via CSDI (download.map.gov.hk/api/3d-zip)"
+}
