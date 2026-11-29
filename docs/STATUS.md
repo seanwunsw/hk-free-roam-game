@@ -5,6 +5,14 @@ Commit ids before 2026-11-28 were rewritten when generated map data was removed.
 
 驗收要求：開專案、build、烘焙一次之後，每次運行都係同一個固定佈局，並且可以喺成個香港步行、揸車同飛行。下面分開寫 **已經做咗嘅嘢** 同 **呢部機未測到嘅嘢**。
 
+## 1:1 HK1980 框架（PR B，2026-11-29，box 跑）
+
+- warp 拎走咗：`tools/hkwarp/`、`shared/hk_warp.h`、`warp_lut.bin`、`golden_warp.csv` 全部刪咗。地圖改做 1:1，遊戲米 = HK1980 − 原點（E 815750 / N 828800），只砌 region `tuenmun-pilot`（1.5 × 1.8 km，加 350 m 邊）。下面「呢部機實際跑過」嗰啲長軸、維港數字係舊 warp 時代嘅。
+- `tools/hkframe/hk80.py` 同 `shared/hk_frame.h` 對 `golden_hk80.csv`（1,186 點，固定 PROJ pipeline）：正向最大 0.356 mm、反向 0.104 mm、來回 0.205 mm。C++ 用 zig c++（clang）`-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror` 編譯同跑過；**MSVC 同 UE 未編譯過**，`HKGameInstance` 讀 `manifest.frame` 嘅 runtime 未跑過。
+- `python tools/run_pipeline.py`（box，約 50 秒）exit 0，`ok: true`：出生點 (−2.9, −214.4) m，離 TuenMun_0 釘 20.6 m，車 23.6 m 喺路上（`frame_checks` 門檻 30 m）；1,124 棟、1,190 條路、83 個 tile。
+- 海岸門檻改咗（Sean 2026-11-29 14:21 批）：離岸 ≥20 m 嘅海 ≥99% 低過 −2 m（樣本 ≥500），加方向檢查（R ≤0.3、相對方向失敗率 ≤2 倍）。而家 100%（n 1,075），R 0.026，E/W 1.09、N/S 1.02、NW/SE 1.06。舊門檻（全部海格）係 86.3%，唔過嘅格全部喺岸邊（岸邊帶 71.8%，只報）。
+- `manifest.landscape.encoding` 寫明 r16 實際編碼（`sea32768_scalez512`）；`world.json.frame` 嘅 47750 / 212 要等 TB 地形 PR 先用。
+
 ## 里程碑
 
 | 里程碑 | 內容 | 狀態 |

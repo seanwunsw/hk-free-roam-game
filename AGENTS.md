@@ -6,19 +6,19 @@ This repository is a fixed-layout Hong Kong free-roam prototype for Unreal Engin
 
 - `tools/` — Python pipeline. `python tools/run_pipeline.py` from the repo root rebuilds `data/processed`.
 - `tools/hkmap/` — 1:1 Open3Dhk map data: `tools\hkmap.bat doctor|fetch|extract|prepare|build|status|clean` downloads the LandsD sheets to `D:\HKData\raw` and prepares them in `E:\HKWork`. Pinned by `data/manifest/open3dhk.lock.json`; the data never enters git or LFS. See `data/README.md` and `data/ATTRIBUTION.md`; tests: `tools/tests/test_hkmap.py`.
-- `data/config/world.json` — the only gameplay-scale config (warp knots, harbour, landscape, places).
-- `data/processed/` — pipeline output, mostly generated and gitignored (heightmap, glTF tiles, minimap, previews). Only two small runtime files are tracked: `warp_lut.bin` and `golden_warp.csv`. `manifest.json`, `spawns.json`, `spawn_roads.json`, `landmarks.json` and `road_names.json` are generated locally with the tiles. Run `python tools/run_pipeline.py` before baking on a fresh clone.
+- `data/config/world.json` — the only map config: `frame` (1:1 HK1980 origin, region, fixed landscape Z constants), landscape, places.
+- `data/processed/` — pipeline output, mostly generated and gitignored (heightmap, glTF tiles, minimap, previews). Nothing in it is tracked. `manifest.json`, `spawns.json`, `spawn_roads.json`, `landmarks.json` and `road_names.json` are generated locally with the tiles. Run `python tools/run_pipeline.py` before baking on a fresh clone.
 - `data/raw/` — downloaded OSM and SRTM. Gitignored. URLs are in `data/README.md`.
-- `shared/hk_warp.h` — header-only LUT evaluator. Python writes the LUT; C++ does not duplicate the scale curves.
+- `shared/hk_frame.h` — header-only HK1980 <-> WGS84 closed form (TM + Helmert EPSG:1825), doubles. Twin of `tools/hkframe/hk80.py`; both are checked against `tools/tests/fixtures/golden_hk80.csv` to 2 mm.
 - `UnrealProject/` — runtime gameplay and the editor bake commandlet. Runtime code must not generate the map.
 
 ## Rules that are easy to break
 
 - The map is baked once. Cars, helicopters, helipads, roads and buildings are placed actors. Do not spawn the city at runtime.
-- The warp is separable and monotone. Do not "fix" island scale with a folding 2D field. TST's north-south scale above 1 is the harbour constraint.
+- The map is 1:1: game metres = HK1980 Grid (EPSG:2326) minus `frame.origin_e/origin_n`. Subtract the origin in double before any float32 (HK1980 values are ~8e5 m; a float32 step there is 6.25 cm). There is no scale field and no warp.
 - Tunnels are open cuts clamped above the water plane. Do not pretend they are bored tunnels.
 - Building meshes are one glTF primitive per building. Collision is one convex hull per primitive (not an AABB, which covered streets), set after the final static-mesh build.
-- Game data (manifest, spawns, landmarks, warp) is metres, +X east, +Y north. glTF is Y-up metres (X east, Y up, Z north). Unreal is left-handed centimetres: X east, Y **south**, Z up, so `ue = (east, -north, up) * 100`. Convert only through `HKAxes.h` (C++) or `game_m_to_unreal_cm` (Python); mapping north straight onto +Y mirrors the city. Fix winding per triangle; a global flip is wrong.
+- Game data (manifest, spawns, landmarks, frame) is metres, +X east, +Y north. glTF is Y-up metres (X east, Y up, Z north). Unreal is left-handed centimetres: X east, Y **south**, Z up, so `ue = (east, -north, up) * 100`. Convert only through `HKAxes.h` (C++) or `game_m_to_unreal_cm` (Python); mapping north straight onto +Y mirrors the city. Fix winding per triangle; a global flip is wrong.
 - Chaos labels `SpringRate` N/m but scales it by 100 internally, so the field holds N/m ÷ 100 (Chaos default is 250; our previous value was 600, and 45000 before that). Per-class values come from ride frequency: `SpringRate = (2π·RideHz)²·corner_kg / 100` in `HKHandling::WriteWheelDefaults`; keep `MaxRaise` at least the static sag plus 4 cm.
 - Driving is data-driven: `data/config/vehicles.json` holds the three classes (FR, FF, AWD), the car-id → class map and every target range. `shared/hk_drive_assist.h` is the arcade assist on top of Chaos, shared by `AHKCar` and the offline model in `tools/drive_model` (a sanity check only; `HK.DriveTest` in UE is the real test). Change tuning in the JSON, not in C++, and run `python -m tools.drive_model.run` plus `tools/tests/test_drive_model.py`. Per-class wheel values live on the `UHKWheelFront_*`/`UHKWheelRear_*` CDOs. The two lot cars beside `TuenMun_0` are off by default; `HK.CarLot 1` (set before the anchor car loads, e.g. via -ExecCmds) enables them. See `docs/DRIVING_PLAN.md`.
 - Landscape `Import` keys both height and layer maps with the same non-empty `FGuid`. Subsection size is 63 quads and there is 1 section per component. Do not assign `bCanHaveLayersContent`: the UE 5.7 `ALandscapeProxy` API no longer has that member, and edit layers are always present.
@@ -44,6 +44,6 @@ There is no Unreal Editor or MSVC here. Do not claim the project was compiled or
 ```bash
 python -m pytest tools/tests -q
 python tools/run_pipeline.py
-g++ -std=c++20 -O2 -Wall -Wextra -I shared -o /tmp/test_hk_warp tools/tests/test_hk_warp.cpp
-/tmp/test_hk_warp data/processed/warp_lut.bin data/processed/golden_warp.csv
+g++ -std=c++20 -O2 -Wall -Wextra -I shared -o /tmp/test_hk_frame tools/tests/test_hk_frame.cpp
+/tmp/test_hk_frame tools/tests/fixtures/golden_hk80.csv
 ```
