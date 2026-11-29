@@ -648,7 +648,7 @@ void AHKPlayerController::TeleportToLonLat(double Lat, double Lon)
 	double X = 0, Y = 0;
 	if (!Game || !Game->LonLatToGameMetres(Lon, Lat, X, Y))
 	{
-		UE_LOG(LogHK, Warning, TEXT("Warp LUT is not loaded; HK.ToGame needs data/processed/warp_lut.bin"));
+		UE_LOG(LogHK, Warning, TEXT("HK1980 frame is not loaded; HK.ToGame needs the frame block in data/processed/manifest.json"));
 		return;
 	}
 	TeleportToGameMetres(X, Y, 0.0, false, 0.0);
@@ -710,7 +710,7 @@ void AHKPlayerController::PrintLonLat(double XCm, double YCm) const
 	const FVector2D Game2D = HKAxes::UnrealToGame(FVector(XCm, YCm, 0.0));
 	if (!Game || !Game->GameMetresToLonLat(Game2D.X, Game2D.Y, Lon, Lat))
 	{
-		UE_LOG(LogHK, Warning, TEXT("Warp LUT is not loaded"));
+		UE_LOG(LogHK, Warning, TEXT("HK1980 frame is not loaded (manifest.json frame block)"));
 		return;
 	}
 	UE_LOG(LogHK, Display, TEXT("x_cm %.1f y_cm %.1f -> lat %.8f lon %.8f"), XCm, YCm, Lat, Lon);

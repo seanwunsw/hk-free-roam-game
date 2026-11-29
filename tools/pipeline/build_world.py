@@ -1,9 +1,10 @@
 """Bake a fixed Hong Kong layout from OSM + SRTM into data/processed.
 
 Runtime Unreal code does not rebuild the map. This script is the only place
-that reads OpenStreetMap and the height tiles. Outputs:
+that reads OpenStreetMap and the height tiles. Coordinates are the 1:1 HK1980
+game frame (tools/hkframe): x = E - origin_e, y = N - origin_n, cropped to the
+region named in world.json "frame". Outputs:
 
-- warp_lut.bin / golden_warp.csv
 - terrain.r16 (uint16, row 0 = south, x = east)
 - tiles/b_IX_IY.glb, r_IX_IY.glb, w_IX_IY.glb
 - minimap.png, previews, spawns.json, landmarks.json, manifest.json
@@ -24,8 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tools.hkwarp.check_map import harbour_clearance, load_dem, measure_harbour
-from tools.hkwarp.warp import build_warp, repo_root
+from tools.hkframe.frame import build_frame, repo_root
 from tools.pipeline.dem import load_srtm, sample_srtm
 from tools.pipeline.geometry import (
     ROAD_CLASSES,
@@ -47,7 +47,7 @@ from tools.pipeline import rail as railnet
 from tools.pipeline import road_graph
 from tools.pipeline import roads as roadnet
 from tools.pipeline import spawns as spawn_rules
-from tools.pipeline.surface import quantize_r16, sample_ue
+from tools.pipeline.surface import R16_METRES_PER_UNIT, R16_ZERO, quantize_r16, r16_encoding, sample_ue
 
 ROAD_CLASS_SET = set(ROAD_CLASSES)
 WALK_CLASS_SET = set(WALK_CLASSES)
@@ -176,8 +176,8 @@ def _layer_value(tags) -> int:
 
 
 def encode_height(z_m: np.ndarray) -> np.ndarray:
-    """UE landscape: z_cm = (h16 - 32768) * ScaleZ / 128, ScaleZ = 512 -> 4 cm per unit."""
-    units = np.asarray(z_m, dtype=np.float64) / 0.04 + 32768.0
+    """UE landscape: z_cm = (h16 - R16_ZERO) * ScaleZ / 128 (surface.r16_encoding)."""
+    units = np.asarray(z_m, dtype=np.float64) / R16_METRES_PER_UNIT + float(R16_ZERO)
     return np.clip(np.rint(units), 0, 65535).astype("<u2")
 
 
@@ -500,13 +500,13 @@ def extract_osm(path: Path, log: Log) -> dict:
     }
 
 
-def _batch_project(warp, rings: list[np.ndarray]) -> list[np.ndarray]:
+def _batch_project(frame, rings: list[np.ndarray]) -> list[np.ndarray]:
     if not rings:
         return []
     counts = np.array([len(ring) for ring in rings], dtype=np.int64)
     lon = np.concatenate([ring[:, 0] for ring in rings])
     lat = np.concatenate([ring[:, 1] for ring in rings])
-    gx, gy = warp.lonlat_to_game_m(lon, lat)
+    gx, gy = frame.lonlat_to_game_m(lon, lat)
     out = []
     cursor = 0
     for count in counts:
@@ -580,9 +580,9 @@ def _heuristic_height(kind: str, horizontal: float) -> float:
     return 24.0 if horizontal >= 0.40 else 12.0
 
 
-def prepare_buildings(warp, extracted, bounds, log: Log) -> list[dict]:
+def prepare_buildings(frame, extracted, bounds, log: Log) -> list[dict]:
     log("projecting buildings")
-    rings = _batch_project(warp, extracted["buildings_ll"])
+    rings = _batch_project(frame, extracted["buildings_ll"])
     pending = []
     for ring, meta in zip(rings, extracted["building_meta"]):
         meta = tuple(meta) + (False,) * (3 - len(meta))
@@ -596,21 +596,12 @@ def prepare_buildings(warp, extracted, bounds, log: Log) -> list[dict]:
         if area < 1.0:
             continue
         pending.append((ring, meta, area, float(ring[:, 0].mean()), float(ring[:, 1].mean())))
-    log(f"building centroids to scale {len(pending)}")
-    if pending:
-        cx = np.array([item[3] for item in pending])
-        cy = np.array([item[4] for item in pending])
-        rx, ry = warp.game_to_real_m(cx, cy)
-        dx, dy = warp.axis_scales(rx, ry)
-        horizontal_all = np.sqrt(np.maximum(dx, 1e-6) * np.maximum(dy, 1e-6))
-    else:
-        horizontal_all = np.zeros(0)
+    # 1:1 frame: game metres are real metres, so horizontal scale is 1 everywhere.
+    horizontal = 1.0
     kept = []
     dropped_area = 0
-    for (ring, (kind, tagged_height, elevated), area, cx, cy), horizontal in zip(pending, horizontal_all):
-        horizontal = float(horizontal)
-        real_area = area / max(horizontal * horizontal, 1e-4)
-        if real_area < 12.0:
+    for ring, (kind, tagged_height, elevated), area, cx, cy in pending:
+        if area < 12.0:
             dropped_area += 1
             continue
         ring = _simplify_ring(ring, 1.1, 12)
@@ -623,8 +614,7 @@ def prepare_buildings(warp, extracted, bounds, log: Log) -> list[dict]:
             real_h = min(tagged_height, 520.0)
         jitter = _jitter(cx, cy)
         real_h *= 0.85 + 0.30 * jitter
-        height_scale = float(np.clip(math.sqrt(max(horizontal, 1e-4)), 0.20, 1.25))
-        game_h = float(np.clip(real_h * height_scale, 4.0, 600.0))
+        game_h = float(np.clip(real_h, 4.0, 600.0))
         kept.append(
             {
                 "ring": ring,
@@ -755,27 +745,7 @@ def _landscape_shape(extent: dict, config: dict) -> dict:
     }
 
 
-def _invert_columns(warp, xs: np.ndarray, ys: np.ndarray, log: Log) -> tuple[np.ndarray, np.ndarray]:
-    x_real = np.asarray(warp._invert_lut(warp.x0, warp.x_step, warp.G, xs), dtype=np.float64)
-    y_lo = -45000.0
-    y_hi = 55000.0
-    samples = np.linspace(y_lo, y_hi, 4800)
-    y_real = np.empty((len(ys), len(xs)), dtype=np.float32)
-    chunk = 200
-    for start in range(0, len(xs), chunk):
-        end = min(len(xs), start + chunk)
-        xr = x_real[start:end]
-        _, gy = warp.real_to_game_m(xr[:, None], samples[None, :])
-        gy = np.maximum.accumulate(np.asarray(gy, dtype=np.float64), axis=1)
-        gy[:, 1:] = np.maximum(gy[:, 1:], gy[:, :-1] + 1e-4)
-        for local in range(end - start):
-            y_real[:, start + local] = np.interp(ys, gy[local], samples).astype(np.float32)
-        if start % 800 == 0:
-            log(f"inverse warp columns {end}/{len(xs)}")
-    return x_real.astype(np.float32), y_real
-
-
-def build_terrain(warp, grids, landscape, log: Log, land=None, extract=None) -> tuple[np.ndarray, np.ndarray]:
+def build_terrain(frame, grids, landscape, log: Log, land=None, extract=None) -> tuple[np.ndarray, np.ndarray]:
     """Height grid (row 0 = south) and the land mask it was built from.
 
     With `land`/`extract` the OSM coastline decides land and sea inside the
@@ -788,28 +758,19 @@ def build_terrain(warp, grids, landscape, log: Log, land=None, extract=None) -> 
     xs = landscape["min_x"] + np.arange(nx) * landscape["spacing_x"]
     ys = landscape["min_y"] + np.arange(ny) * landscape["spacing_y"]
     log(f"terrain grid {nx} x {ny}  spacing {landscape['spacing_x']:.2f} x {landscape['spacing_y']:.2f} m")
-    x_real, y_real = _invert_columns(warp, xs, ys, log)
     height = np.empty((ny, nx), dtype=np.float32)
     is_land = np.empty((ny, nx), dtype=bool)
     rows = 160
     for start in range(0, ny, rows):
         end = min(ny, start + rows)
-        yr = y_real[start:end]
-        lon = np.broadcast_to(warp.origin_lon + x_real[None, :] / warp.m_per_deg_lon, yr.shape)
-        lat = warp.origin_lat + yr / warp.m_per_deg_lat
+        lon, lat = frame.game_m_to_lonlat(xs[None, :], ys[start:end, None])
         elev = sample_srtm(grids, lon, lat).astype(np.float32)
-        dx, dy = warp.axis_scales(
-            np.broadcast_to(x_real, yr.shape).astype(np.float64),
-            yr.astype(np.float64),
-        )
-        horizontal = np.sqrt(np.maximum(dx, 1e-6) * np.maximum(dy, 1e-6))
-        height_scale = np.clip(np.sqrt(horizontal), 0.20, 1.25).astype(np.float32)
         if land is not None:
             chunk_land = coastmask.land_at(land, extract, lon, lat, dem_elev=elev, dem_land_m=DEM_SEA_M)
         else:
             chunk_land = elev > DEM_SEA_M
         is_land[start:end] = chunk_land
-        height[start:end] = np.where(chunk_land, np.maximum(elev * height_scale, LAND_MIN_M), np.minimum(elev, 0.0) * 0.35)
+        height[start:end] = np.where(chunk_land, np.maximum(elev, LAND_MIN_M), np.minimum(elev, 0.0) * 0.35)
         if start % 640 == 0:
             log(f"sampled elevation rows {end}/{ny}")
     # Continental shelf: -SEABED_DROP_M at the shore, easing to -SHELF_DEPTH_M offshore.
@@ -840,27 +801,14 @@ def bilinear(grid: np.ndarray, xs, ys, landscape) -> np.ndarray:
     return (g00 * (1.0 - tx) + g10 * tx) * (1.0 - ty) + (g01 * (1.0 - tx) + g11 * tx) * ty
 
 
-def perpendicular_scale(xy: np.ndarray, sx: float, sy: float) -> float:
-    """Warp scale across a polyline: the real width w of a strip with game normal n
-    becomes w * |S n| with S = diag(sx, sy). Length-weighted RMS over segments."""
-    seg = np.diff(np.asarray(xy, dtype=np.float64), axis=0)
-    length = np.hypot(seg[:, 0], seg[:, 1])
-    if len(seg) == 0 or float(length.sum()) < 1e-6:
-        return float(math.sqrt(max(sx * sy, 1e-6)))
-    nx = -seg[:, 1] / np.maximum(length, 1e-9)
-    ny = seg[:, 0] / np.maximum(length, 1e-9)
-    s2 = (sx * nx) ** 2 + (sy * ny) ** 2
-    return float(math.sqrt(float(np.sum(s2 * length) / length.sum())))
-
-
-def prepare_roads(warp, extracted, height, landscape, log: Log) -> list[dict]:
+def prepare_roads(frame, extracted, height, landscape, log: Log) -> list[dict]:
     log(f"preparing {len(extracted['roads'])} roads")
     prepared = []
     wet_samples = 0
     junctions = road_graph.junction_keys([road["ll"] for road in extracted["roads"]])
     for road, jkeys in zip(extracted["roads"], junctions):
         ll = road["ll"]
-        gx, gy = warp.lonlat_to_game_m(ll[:, 0], ll[:, 1])
+        gx, gy = frame.lonlat_to_game_m(ll[:, 0], ll[:, 1])
         # Junction nodes stay exact samples so every way through them shares one vertex.
         resampled = road_graph.pinned_resample(np.column_stack([gx, gy]), jkeys, roadnet.STEP_M, 2.5)
         if resampled is None:
@@ -872,12 +820,11 @@ def prepare_roads(warp, extracted, height, landscape, log: Log) -> list[dict]:
             continue
         if max_xy[1] < landscape["min_y"] or min_xy[1] > landscape["max_y"]:
             continue
-        rx, ry = warp.game_to_real_m(float(xy[len(xy) // 2, 0]), float(xy[len(xy) // 2, 1]))
-        horizontal = float(warp.horizontal_scale(rx, ry))
-        perp = perpendicular_scale(xy, *(float(v) for v in warp.axis_scales(rx, ry)))
+        # 1:1 frame: no horizontal or across-road scale; game length is real length.
+        horizontal = 1.0
+        perp = 1.0
         terrain_z = np.asarray(bilinear(height, xy[:, 0], xy[:, 1], landscape), dtype=np.float64)
-        real_step = np.hypot(np.diff(ll[:, 0]) * warp.m_per_deg_lon, np.diff(ll[:, 1]) * warp.m_per_deg_lat)
-        real_length = float(real_step.sum())
+        real_length = float(np.hypot(np.diff(gx), np.diff(gy)).sum())
         mode = "ground"
         if road["tunnel"] and real_length >= 90.0:
             mode = "tunnel"
@@ -1343,11 +1290,11 @@ def assign_building_z(buildings: list[dict], surface_at, log: Log) -> list[dict]
     return kept
 
 
-def prepare_water(warp, extracted, height, landscape, log: Log) -> list[dict]:
+def prepare_water(frame, extracted, height, landscape, log: Log) -> list[dict]:
     if not extracted["waters_ll"]:
         return []
     log(f"projecting water {len(extracted['waters_ll'])}")
-    rings = _batch_project(warp, extracted["waters_ll"])
+    rings = _batch_project(frame, extracted["waters_ll"])
     kept = []
     for ring in rings:
         if len(ring) < 3:
@@ -1594,9 +1541,9 @@ def build_land_mask(root: Path, pbf: Path, extracted, grids, log: Log):
     return land, extract, stats
 
 
-def write_land_mask(out: Path, config, land, extract, grids, log: Log):
-    """North-up lon/lat land raster over the map bounds, for check_map and tools."""
-    b = config["bounds"]
+def write_land_mask(out: Path, frame, landscape, land, extract, grids, log: Log):
+    """North-up lon/lat land raster over the landscape (region plus margin), for tools and tests."""
+    b = frame.bounds_lonlat(margin_m=_landscape_pad_m(frame, landscape))
     lons = np.arange(b["min_lon"], b["max_lon"] + MASK_STEP_DEG * 0.5, MASK_STEP_DEG)
     lats = np.arange(b["min_lat"], b["max_lat"] + MASK_STEP_DEG * 0.5, MASK_STEP_DEG)
     mask = np.empty((len(lats), len(lons)), dtype=bool)
@@ -1613,15 +1560,16 @@ def write_land_mask(out: Path, config, land, extract, grids, log: Log):
     return coastmask.LandMask(out)
 
 
-def coast_agreement(stored: np.ndarray, is_land: np.ndarray, landscape, warp, extract, spawns, log: Log) -> dict:
+def coast_agreement(stored: np.ndarray, is_land: np.ndarray, landscape, frame, extract, spawns, log: Log) -> dict:
     """How well the stored terrain matches the OSM land/sea mask on the landscape grid."""
-    from tools.pipeline.check_coast import agreement
+    from tools.pipeline.check_coast import agreement, offshore_gate
 
     import shapely
 
-    lon, lat = _vertex_lonlat(warp, landscape)
+    lon, lat = _vertex_lonlat(frame, landscape)
     inside = coastmask.land_at(shapely.box(-180, -90, 180, 90), extract, lon, lat)
     result = agreement(stored, is_land, inside=inside)
+    result["offshore"] = offshore_gate(stored, is_land, landscape["spacing_x"], landscape["spacing_y"], inside=inside)
     wet = []
     for group in ("cars", "helicopters"):
         for item in spawns.get(group, []):
@@ -1635,15 +1583,33 @@ def coast_agreement(stored: np.ndarray, is_land: np.ndarray, landscape, warp, ex
         f"coast agreement: OSM sea below 0 {result['sea_below_0_pct']}%  <= -{SEABED_DROP_M:g} m {result['sea_below_seabed_pct']}%  "
         f"OSM land above 0 {result['land_above_0_pct']}%  spawns over sea {len(wet)}"
     )
+    off = result["offshore"]
+    log(
+        f"coast gate: sea >= {off['offshore_min_m']:g} m from shore {off['offshore_below_seabed_pct']}% <= -{SEABED_DROP_M:g} m "
+        f"(n {off['offshore_vertices']})  shore band {off['shore_band_below_seabed_pct']}% (n {off['shore_band_vertices']}, report only)  "
+        f"fail direction R {off['fail_direction_R']}  opposite ratios {off['opposite_octant_ratio']}  ok {off['ok']}"
+    )
     return result
 
 
-def _vertex_lonlat(warp, landscape):
+def _vertex_lonlat(frame, landscape):
     xs = landscape["min_x"] + np.arange(landscape["verts_x"]) * landscape["spacing_x"]
     ys = landscape["min_y"] + np.arange(landscape["verts_y"]) * landscape["spacing_y"]
-    x_real, y_real = _invert_columns(warp, xs, ys, lambda *_: None)
-    lon = np.broadcast_to(warp.origin_lon + x_real[None, :] / warp.m_per_deg_lon, y_real.shape)
-    return lon, warp.origin_lat + y_real / warp.m_per_deg_lat
+    return frame.game_m_to_lonlat(xs[None, :], ys[:, None])
+
+
+def _landscape_pad_m(frame, landscape) -> float:
+    """How far the landscape reaches past the region rectangle (the map margin, after rounding)."""
+    e = frame.geographic_extent_m()
+    return float(
+        max(
+            e["min_x_m"] - landscape["min_x"],
+            landscape["max_x"] - e["max_x_m"],
+            e["min_y_m"] - landscape["min_y"],
+            landscape["max_y"] - e["max_y_m"],
+            0.0,
+        )
+    )
 
 
 def _open_sea_grid(is_land: np.ndarray, landscape, fringe_cells: float = 2.0) -> np.ndarray:
@@ -1723,7 +1689,7 @@ def _draw_minimap(path: Path, height: np.ndarray, landscape, roads, places, is_l
     }
 
 
-def _write_previews(preview_dir: Path, warp, height, landscape, roads, coasts, places, harbour_rows, log: Log) -> list[str]:
+def _write_previews(preview_dir: Path, frame, height, landscape, roads, coasts, places, log: Log) -> list[str]:
     import matplotlib
 
     matplotlib.use("Agg")
@@ -1731,37 +1697,7 @@ def _write_previews(preview_dir: Path, warp, height, landscape, roads, coasts, p
 
     preview_dir.mkdir(parents=True, exist_ok=True)
     written = []
-    bounds = warp.config["bounds"]
-    lons = np.linspace(bounds["min_lon"], bounds["max_lon"], 180)
-    lats = np.linspace(bounds["min_lat"], bounds["max_lat"], 140)
-    lon_g, lat_g = np.meshgrid(lons, lats)
-    rx, ry = warp.lonlat_to_real_m(lon_g, lat_g)
-    scale = warp.horizontal_scale(rx, ry)
-    fig, ax = plt.subplots(figsize=(9, 7))
-    mesh = ax.pcolormesh(lons, lats, scale, shading="auto", cmap="viridis")
-    fig.colorbar(mesh, ax=ax, label="horizontal scale")
-    ax.set_title("Horizontal scale (game metres / real metres)")
-    ax.set_xlabel("lon")
-    ax.set_ylabel("lat")
-    fig.tight_layout()
-    path = preview_dir / "scale_field.png"
-    fig.savefig(path, dpi=110)
-    plt.close(fig)
-    written.append(path.name)
-
-    fig, ax = plt.subplots(figsize=(9, 4))
-    if harbour_rows:
-        ax.plot([row["lon"] for row in harbour_rows], [row["game_width_m"] for row in harbour_rows], color="#1f4e79")
-        ax.axhline(1000.0, color="#aa3333", linestyle="--", label="1 km")
-        ax.legend()
-    ax.set_title("Victoria Harbour game width")
-    ax.set_xlabel("lon")
-    ax.set_ylabel("metres")
-    fig.tight_layout()
-    path = preview_dir / "harbour_width.png"
-    fig.savefig(path, dpi=110)
-    plt.close(fig)
-    written.append(path.name)
+    region = frame.geographic_extent_m()
 
     shade = height[::3, ::3]
     fig, ax = plt.subplots(figsize=(9, 8))
@@ -1771,7 +1707,12 @@ def _write_previews(preview_dir: Path, warp, height, landscape, roads, coasts, p
         cmap="terrain",
         extent=[landscape["min_x"], landscape["max_x"], landscape["min_y"], landscape["max_y"]],
     )
-    ax.set_title("Warped terrain (game metres, +X east, +Y north)")
+    ax.add_patch(
+        plt.Rectangle(
+            (region["min_x_m"], region["min_y_m"]), region["width_m"], region["height_m"], fill=False, edgecolor="#cc3333", linewidth=0.8
+        )
+    )
+    ax.set_title(f"Terrain, 1:1 HK1980 frame (game metres, +X east, +Y north; red = region {frame.region})")
     ax.set_aspect("equal")
     fig.tight_layout()
     path = preview_dir / "relief.png"
@@ -1783,7 +1724,7 @@ def _write_previews(preview_dir: Path, warp, height, landscape, roads, coasts, p
     for line in coasts[::2]:
         if len(line) < 2:
             continue
-        gx, gy = warp.lonlat_to_game_m(line[:, 0], line[:, 1])
+        gx, gy = frame.lonlat_to_game_m(line[:, 0], line[:, 1])
         ax.plot(gx, gy, color="#8eb4c8", linewidth=0.4)
     for road in roads[::2]:
         center = road["center"]
@@ -1806,13 +1747,15 @@ def _write_previews(preview_dir: Path, warp, height, landscape, roads, coasts, p
 
 def _run_native_check(root: Path, out: Path, log: Log) -> dict:
     import os
+    import shlex
     import tempfile
 
-    scratch = tempfile.TemporaryDirectory(prefix="hk_warp_")
-    binary = Path(scratch.name) / ("test_hk_warp.exe" if os.name == "nt" else "test_hk_warp")
-    source = root / "tools" / "tests" / "test_hk_warp.cpp"
+    scratch = tempfile.TemporaryDirectory(prefix="hk_frame_")
+    binary = Path(scratch.name) / ("test_hk_frame.exe" if os.name == "nt" else "test_hk_frame")
+    source = root / "tools" / "tests" / "test_hk_frame.cpp"
+    # HK_CXX overrides the compiler, e.g. "python -m ziglang c++" where g++ is missing.
     compile_cmd = [
-        "g++",
+        *shlex.split(os.environ.get("HK_CXX", "g++")),
         "-std=c++20",
         "-O2",
         "-Wall",
@@ -1824,22 +1767,23 @@ def _run_native_check(root: Path, out: Path, log: Log) -> dict:
         str(source),
     ]
     try:
-        return _compile_and_run(compile_cmd, binary, out, log)
+        golden = root / "tools" / "tests" / "fixtures" / "golden_hk80.csv"
+        return _compile_and_run(compile_cmd, binary, [str(golden)], log)
     finally:
         scratch.cleanup()
 
 
-def _compile_and_run(compile_cmd: list[str], binary: Path, out: Path, log: Log) -> dict:
+def _compile_and_run(compile_cmd: list[str], binary: Path, args: list[str], log: Log) -> dict:
     try:
         compiled = subprocess.run(compile_cmd, capture_output=True, text=True)
     except FileNotFoundError:
-        log("native warp check skipped: g++ is not installed")
-        return {"compiled": False, "ok": False, "stderr": "g++ not found"}
+        log(f"native frame check failed: compiler {compile_cmd[0]} is not installed (set HK_CXX)")
+        return {"compiled": False, "ok": False, "stderr": f"{compile_cmd[0]} not found"}
     if compiled.returncode != 0:
-        log("native warp compile failed\n" + compiled.stderr)
+        log("native frame compile failed\n" + compiled.stderr)
         return {"compiled": False, "ok": False, "stderr": compiled.stderr[-2000:]}
     ran = subprocess.run(
-        [str(binary), str(out / "warp_lut.bin"), str(out / "golden_warp.csv")],
+        [str(binary), *args],
         capture_output=True,
         text=True,
     )
@@ -1849,35 +1793,77 @@ def _compile_and_run(compile_cmd: list[str], binary: Path, out: Path, log: Log) 
     return {"compiled": True, "ok": ran.returncode == 0, "stdout": ran.stdout.strip(), "stderr": ran.stderr.strip()}
 
 
-def _place_scales(warp, config) -> list[dict]:
-    rows = []
-    for place in config["places"]:
-        if place.get("kind") == "helipad":
-            continue
-        rx, ry = warp.lonlat_to_real_m(place["lon"], place["lat"])
-        dx, dy = warp.axis_scales(rx, ry)
-        rows.append(
-            {
-                "id": place["id"],
-                "scale_x": float(dx),
-                "scale_y": float(dy),
-                "horizontal": float(math.sqrt(max(float(dx), 1e-6) * max(float(dy), 1e-6))),
-            }
-        )
-    return rows
+def region_config(config: dict, frame, log: Log = print) -> dict:
+    """The config with places cropped to the frame's region (the rest of Hong Kong is not built)."""
+    inside = [p for p in config["places"] if bool(frame.contains_lonlat(p["lon"], p["lat"]))]
+    dropped = len(config["places"]) - len(inside)
+    log(
+        f"frame {frame.crs} origin E {frame.origin_e:.1f} N {frame.origin_n:.1f}  region {frame.region} "
+        f"places kept {len(inside)} dropped {dropped}"
+    )
+    return {**config, "places": inside}
 
 
-def build_real(root: Path, config, warp, out: Path, log: Log) -> dict:
+SPAWN_PIN_MAX_M = 30.0
+
+
+def frame_checks(frame, built: dict, config: dict, tol_m: float = 0.001, pin_max_m: float = SPAWN_PIN_MAX_M) -> dict:
+    """1:1 frame sanity: region corners round-trip through lon/lat, the player and the start place's
+    cars spawn inside the region within pin_max_m of the player_start pin, and the cars are on a road."""
+    e = frame.geographic_extent_m()
+    xs = np.array([e["min_x_m"], e["max_x_m"], e["min_x_m"], e["max_x_m"], 0.0])
+    ys = np.array([e["min_y_m"], e["min_y_m"], e["max_y_m"], e["max_y_m"], 0.0])
+    bx, by = frame.lonlat_to_game_m(*frame.game_m_to_lonlat(xs, ys))
+    round_trip = float(max(np.abs(bx - xs).max(), np.abs(by - ys).max()))
+    spawns = built.get("spawns") or {}
+    player = spawns.get("player")
+    player_inside = bool(player) and bool(frame.contains_game(player["x_m"], player["y_m"]))
+    pin = next((p for p in config["places"] if p.get("player_start")), None)
+    pin_xy = frame.lonlat_to_game_m(pin["lon"], pin["lat"]) if pin else None
+
+    def from_pin(item) -> float | None:
+        if not item or pin_xy is None:
+            return None
+        return round(float(math.hypot(item["x_m"] - pin_xy[0], item["y_m"] - pin_xy[1])), 2)
+
+    player_m = from_pin(player)
+    cars = [c for c in spawns.get("cars", []) if pin and c.get("place") == pin["id"]]
+    cars_m = {c["id"]: from_pin(c) for c in cars}
+    lanes = (built.get("road_heights") or {}).get("spawn_lanes") or {}
+    cars_on_road = bool(cars) and lanes.get("unmeasured", 1) == 0 and lanes.get("body_off_ribbon", 1) == 0
+    spawn_ok = (
+        player_m is not None
+        and player_m <= pin_max_m
+        and bool(cars)
+        and all(d is not None and d <= pin_max_m for d in cars_m.values())
+        and cars_on_road
+    )
+    return {
+        "region": frame.region,
+        "region_extent_m": e,
+        "corner_round_trip_m": round_trip,
+        "player_inside_region": player_inside,
+        "pin": pin["id"] if pin else None,
+        "pin_max_m": pin_max_m,
+        "player_from_pin_m": player_m,
+        "cars_from_pin_m": cars_m,
+        "cars_on_road": cars_on_road,
+        "spawn_ok": spawn_ok,
+        "ok": round_trip <= tol_m and player_inside and spawn_ok,
+    }
+
+
+def build_real(root: Path, config, frame, out: Path, log: Log) -> dict:
     raw = root / "data" / "raw" / "hong-kong-latest.osm.pbf"
     extracted = extract_osm(raw, log)
-    extent = warp.geographic_extent_m()
+    extent = frame.geographic_extent_m()
     landscape = _landscape_shape(extent, config)
     bounds = (landscape["min_x"], landscape["min_y"], landscape["max_x"], landscape["max_y"])
-    buildings = prepare_buildings(warp, extracted, bounds, log)
+    buildings = prepare_buildings(frame, extracted, bounds, log)
     grids = load_srtm(root / "data" / "raw")
     land, extract, coast_stats = build_land_mask(root, raw, extracted, grids, log)
-    height, is_land = build_terrain(warp, grids, landscape, log, land, extract)
-    roads = prepare_roads(warp, extracted, height, landscape, log)
+    height, is_land = build_terrain(frame, grids, landscape, log, land, extract)
+    roads = prepare_roads(frame, extracted, height, landscape, log)
     roads = roadnet.merge_parallel(roads, log)
     graph_stats = road_graph.solve_design_profiles(roads, log)
     road_stats = {
@@ -1955,24 +1941,24 @@ def build_real(root: Path, config, warp, out: Path, log: Log) -> dict:
     buildings = clip_under_bridges(buildings, roads, log)
     overlap = building_road_overlap(buildings, roads)
     log(f"building-road overlap {json.dumps(overlap)}")
-    waters = prepare_water(warp, extracted, height, landscape, log)
+    waters = prepare_water(frame, extracted, height, landscape, log)
     del buffers, tree
     walk_block = streetscape.Blockers(
         streetscape.ribbon_outlines(roads, pad=streetscape.PAVEMENT_M + 0.3) + fill_rings + [b["ring"] for b in buildings], discs
     )
-    walk_mesh, walk_stats = streetscape.walkway_mesh(warp, extracted.get("walks", []), walk_block, surface_at, bounds=bounds)
+    walk_mesh, walk_stats = streetscape.walkway_mesh(frame, extracted.get("walks", []), walk_block, surface_at, bounds=bounds)
     del walk_block
     visuals["walkways"] = walk_stats
     log(f"walkways {json.dumps(walk_stats)}")
     # Level crossings: the road ribbon (plus a little) and junction fills own the surface.
     rail_block = streetscape.Blockers(streetscape.ribbon_outlines(roads, pad=0.3) + fill_rings)
-    rail_mesh, rail_stats = railnet.strips(warp, extracted.get("rails_ll", []), rail_block, surface_at, bounds)
+    rail_mesh, rail_stats = railnet.strips(frame, extracted.get("rails_ll", []), rail_block, surface_at, bounds)
     del rail_block
     visuals["rail"] = rail_stats
     log(f"rail {json.dumps(rail_stats)}")
     ground_areas = []
     landuse = extracted.get("landuse_ll", [])
-    for (ground_class, _), ring in zip(landuse, _batch_project(warp, [ring for _, ring in landuse])):
+    for (ground_class, _), ring in zip(landuse, _batch_project(frame, [ring for _, ring in landuse])):
         ground_areas.append((ground_class, ring))
     ground_grid, ground_rgb = ground.rasterise(out / ground.FILE_NAME, landscape, is_land, height, ground_areas, log)
     del ground_areas
@@ -1995,7 +1981,7 @@ def build_real(root: Path, config, warp, out: Path, log: Log) -> dict:
     road_stats["visuals"] = visuals
     index = spawn_rules.SurfaceIndex(road_meshes, buildings, surface_at)
     spawns, landmarks, notes = spawn_rules.build_spawns(
-        config, warp, roads, index, lambda x, y: _find_pad(x, y, stored, landscape), log
+        config, frame, roads, index, lambda x, y: _find_pad(x, y, stored, landscape), log
     )
     spawn_roads = spawn_rules.nearby_centerlines(roads, spawns)
     road_stats["spawn_lanes"] = {
@@ -2004,7 +1990,7 @@ def build_real(root: Path, config, warp, out: Path, log: Log) -> dict:
     log(f"spawn lanes {json.dumps(road_stats['spawn_lanes'])}")
     minimap = _draw_minimap(out / "minimap.png", height, landscape, roads, landmarks["places"], is_land, waters)
     prop_assets = street_props.prepare_assets(root, out, log)
-    prop_list, prop_stats = street_props.place(warp, extracted, roads, bounds, log)
+    prop_list, prop_stats = street_props.place(frame, extracted, roads, bounds, log)
     prop_files = street_props.write_tiles(tile_dir, prop_list, landscape, tile)
     tile_records = {(record["ix"], record["iy"]): record for record in mesh_info["tiles"]}
     for (ix, iy), relative in sorted(prop_files.items()):
@@ -2019,28 +2005,24 @@ def build_real(root: Path, config, warp, out: Path, log: Log) -> dict:
     log(f"props {json.dumps(prop_summary)}")
     names_doc = labels.build(
         roads,
-        labels.place_points(warp, extracted.get("place_nodes", []), bounds),
-        labels.district_areas(warp, extracted.get("districts_ll", [])),
-        labels.landmark_points(warp, extracted.get("landmark_items", []), extracted.get("rivers_ll", []), bounds),
+        labels.place_points(frame, extracted.get("place_nodes", []), bounds),
+        labels.district_areas(frame, extracted.get("districts_ll", [])),
+        labels.landmark_points(frame, extracted.get("landmark_items", []), extracted.get("rivers_ll", []), bounds),
     )
     log(f"road names {json.dumps(labels.stats(names_doc))}")
     rail_lines = []
     for item in extracted.get("rails_ll", []):
-        gx, gy = warp.lonlat_to_game_m(item["ll"][:, 0], item["ll"][:, 1])
+        gx, gy = frame.lonlat_to_game_m(item["ll"][:, 0], item["ll"][:, 1])
         rail_lines.append((np.column_stack([gx, gy]), 3.0, (116, 92, 112)))
     local_map = minimap_tiles.draw_tiles(
         out / "minimap_tiles", landscape, is_land, height, roads, buildings, waters,
         ground_rgb=ground.sampler(ground_grid, ground_rgb), extra_lines=rail_lines, log=log,
     )
     del ground_rgb
-    mask = write_land_mask(out, config, land, extract, grids, log)
-    dem = load_dem()
-    harbour_rows = measure_harbour(warp, dem, is_land=mask.is_land) if dem is not None else []
-    coast_stats["harbour_clearance"] = harbour_clearance(warp, mask.is_land)
-    log(f"harbour clearance Kowloon-HK Island {coast_stats['harbour_clearance'].get('min_m')} m")
-    coast_stats.update(coast_agreement(stored, is_land, landscape, warp, extract, spawns, log))
+    write_land_mask(out, frame, landscape, land, extract, grids, log)
+    coast_stats.update(coast_agreement(stored, is_land, landscape, frame, extract, spawns, log))
     coasts = extracted["coasts"]
-    previews = _write_previews(out / "previews", warp, height, landscape, roads, coasts, landmarks["places"], harbour_rows, log)
+    previews = _write_previews(out / "previews", frame, height, landscape, roads, coasts, landmarks["places"], log)
     r16_path = out / "terrain.r16"
     encoded = encode_height(height)
     # Sanity: mid-grey is sea level, one unit is 4 cm.
@@ -2058,7 +2040,6 @@ def build_real(root: Path, config, warp, out: Path, log: Log) -> dict:
         "landmarks": landmarks,
         "minimap": minimap,
         "previews": previews,
-        "harbour": harbour_rows,
         "coast": coast_stats,
         "road_heights": road_stats,
         "building_road_overlap": overlap,
@@ -2081,7 +2062,7 @@ def build_real(root: Path, config, warp, out: Path, log: Log) -> dict:
     }
 
 
-def write_outputs(out: Path, config, warp, built: dict, native: dict, started: float, log: Log) -> dict:
+def write_outputs(out: Path, config, frame, built: dict, native: dict, started: float, log: Log) -> dict:
     (out / "spawns.json").write_text(json.dumps(built["spawns"], indent=2), encoding="utf-8")
     # Final ground centrelines near the spawns, for check_roads' spawn lane metric.
     (out / "spawn_roads.json").write_text(json.dumps(built.get("spawn_roads") or []), encoding="utf-8")
@@ -2089,18 +2070,15 @@ def write_outputs(out: Path, config, warp, built: dict, native: dict, started: f
     if built.get("road_names") is not None:
         (out / "road_names.json").write_text(json.dumps(built["road_names"], ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     landscape = built["landscape"]
-    harbour = built.get("harbour") or []
-    widths = [row["game_width_m"] for row in harbour]
+    encoding = r16_encoding(landscape["z_scale_cm"])
     extent = built["extent"]
-    long_axis = float(extent["long_axis_m"])
-    min_harbour = float(min(widths)) if widths else None
     limitations = [
-        "The warp is separable: scale_x depends only on easting and scale_y only on northing, plus a smooth harbour widening. Islands that share a meridian with the core cannot be 1:10 on both axes without folding the core or pinching it.",
+        "The map is 1:1 in the HK1980 Grid (EPSG:2326) minus a fixed origin, cropped to one region; places outside the region are not built.",
         "Tunnels, including cross-harbour tubes, are open cuts. The deck is the chord between the portals, clamped so it stays above the water plane. There is no bored tunnel and no tunnel roof.",
         "Building courtyards (OSM inner rings) are filled. building:part footprints may still overlap the parent footprint when the part is taller.",
         "Residential, living_street and service roads are drivable (service minus parking aisles, drive-throughs and emergency access). footway, pedestrian and steps are thin walk strips on the terrain, not in the road graph; path, sidewalk and crossing are skipped. There is no ferry; walk or fly between islands.",
         "Terrain heights are SRTM 1 arc-second, not the Lands Department DTM. Land and sea come from OSM natural=coastline inside the Geofabrik extract polygon (SRTM > 1.5 m outside it, i.e. Shenzhen); sea is a synthetic shelf from -2 m at the shore to about -10 m, not surveyed bathymetry. Low land is clamped to +0.6 m.",
-        "Lane widths scale with the warp across the road, floored at 3.0 m per lane; the ribbons and junction fills plus a margin are cut out of building footprints.",
+        "Lane widths are real (1:1), floored at 3.0 m per lane; the ribbons and junction fills plus a margin are cut out of building footprints.",
         "HLOD meshes are not built by this script. The Unreal baker assigns an HLOD layer; generating proxies is a separate editor command.",
         "This environment did not launch Unreal Editor, so the bake, character, cars, helicopter and frame rate were not played.",
     ]
@@ -2122,8 +2100,9 @@ def write_outputs(out: Path, config, warp, built: dict, native: dict, started: f
             "sections_per_component": landscape["sections_per_component"],
             "quads_per_section": landscape["quads_per_section"],
             "z_scale_cm": landscape["z_scale_cm"],
-            "height_mid": 32768,
-            "cm_per_height_unit": 4.0,
+            "height_mid": encoding["height_mid"],
+            "cm_per_height_unit": encoding["cm_per_height_unit"],
+            "encoding": encoding,
             "heightmap": "terrain.r16",
             "sea_level_m": 0.0,
         },
@@ -2136,14 +2115,14 @@ def write_outputs(out: Path, config, warp, built: dict, native: dict, started: f
         "minimap_tiles": built["minimap_tiles"],
         "ground_texture": built["ground"],
         "props": {"assets": built["props"]["assets"], "tiles": built["props"]["tiles"]},
-        "warp_lut": "warp_lut.bin",
+        "frame": frame.manifest_block(),
     }
     (out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     report = {
         "ok": True,
         "seconds": round(time.perf_counter() - started, 1),
         "extent": extent,
-        "long_axis_m": long_axis,
+        "frame": frame.manifest_block(),
         "coast": built.get("coast"),
         "road_heights": built.get("road_heights"),
         "building_road_overlap": built.get("building_road_overlap"),
@@ -2152,13 +2131,6 @@ def write_outputs(out: Path, config, warp, built: dict, native: dict, started: f
         "minimap_tiles": {k: built["minimap_tiles"][k] for k in ("tiles", "nx", "ny", "px", "tile_m", "bytes")},
         "rail": built["road_heights"]["visuals"].get("rail"),
         "props": built["props"],
-        "harbour_game_width_m": {
-            "sections": len(widths),
-            "min": min_harbour,
-            "median": float(np.median(widths)) if widths else None,
-            "max": float(max(widths)) if widths else None,
-        },
-        "place_scales": _place_scales(warp, config),
         "counts": built["counts"],
         "landscape": {
             "verts_x": landscape["verts_x"],
@@ -2166,7 +2138,7 @@ def write_outputs(out: Path, config, warp, built: dict, native: dict, started: f
             "spacing_x_m": landscape["spacing_x"],
             "spacing_y_m": landscape["spacing_y"],
         },
-        "native_warp": native,
+        "native_frame": native,
         "spawn_notes": built["notes"],
         "previews": built["previews"],
         "data": {
@@ -2177,19 +2149,15 @@ def write_outputs(out: Path, config, warp, built: dict, native: dict, started: f
         },
         "limitations": limitations,
     }
-    axis_ok = config["target_long_axis_min_m"] <= long_axis <= config["target_long_axis_max_m"]
-    clearance = ((built.get("coast") or {}).get("harbour_clearance") or {}).get("min_m")
-    harbour_ok = (
-        min_harbour is not None
-        and min_harbour >= float(config["min_harbour_width_m"])
-        and clearance is not None
-        and clearance >= float(config["min_harbour_width_m"])
-    )
+    frame_report = frame_checks(frame, built, config)
+    report["frame_checks"] = frame_report
+    frame_ok = bool(frame_report["ok"])
     native_ok = bool(native.get("ok"))
     content_ok = built["counts"]["roads"] > 0 and built["counts"]["buildings"] > 0 and built["counts"]["tiles"] > 0
     coast = built.get("coast") or {}
+    # All-sea sea_below_seabed_pct stays in the report; the gate is the offshore one (check_coast.offshore_gate).
     coast_ok = (
-        coast.get("sea_below_seabed_pct", 0.0) >= 99.0
+        bool((coast.get("offshore") or {}).get("ok"))
         and coast.get("land_above_0_pct", 0.0) >= 99.0
         and not coast.get("spawns_over_sea")
     )
@@ -2197,18 +2165,17 @@ def write_outputs(out: Path, config, warp, built: dict, native: dict, started: f
     report["warnings"] = overlap_warnings
     for warning in overlap_warnings:
         log("WARNING " + warning)
-    report["ok"] = bool(axis_ok and harbour_ok and native_ok and content_ok and coast_ok and overlap_ok)
+    report["ok"] = bool(frame_ok and native_ok and content_ok and coast_ok and overlap_ok)
     report["checks"] = {
-        "long_axis": axis_ok,
-        "harbour": harbour_ok,
-        "native_warp": native_ok,
+        "frame": frame_ok,
+        "native_frame": native_ok,
         "content": content_ok,
         "coast": coast_ok,
         "building_road_overlap": overlap_ok,
     }
     (out / "logs" / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     log(
-        f"report ok={report['ok']} long_axis={long_axis:.0f} harbour_min={min_harbour} "
+        f"report ok={report['ok']} region={frame.region} {extent['width_m']:.0f} x {extent['height_m']:.0f} m "
         f"tiles={built['counts']['tiles']} tris={built['counts']['triangles']}"
     )
     return report
@@ -2228,14 +2195,12 @@ def main(argv: list[str]) -> int:
             return 2
         config_path = root / "data" / "config" / "world.json"
         config = json.loads(config_path.read_text(encoding="utf-8"))
-        warp = build_warp(config)
-        warp.save_bin(out / "warp_lut.bin")
-        warp.write_golden(out / "golden_warp.csv")
-        log("wrote warp lut and golden samples")
-        # Queries after build() already read the same tables the file stores.
-        built = build_real(root, config, warp, out, log)
+        frame = build_frame(config, root)
+        r16_encoding(config["landscape_z_scale_cm"])  # fail early if world.json and the r16 encoder disagree
+        config = region_config(config, frame, log)
+        built = build_real(root, config, frame, out, log)
         native = _run_native_check(root, out, log)
-        report = write_outputs(out, config, warp, built, native, started, log)
+        report = write_outputs(out, config, frame, built, native, started, log)
         return 0 if report["ok"] else 1
     except Exception:
         log(traceback.format_exc())

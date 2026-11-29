@@ -8,7 +8,7 @@
 - Visual Studio 2022 **17.14 或以上**，或者 Visual Studio 2026；「Game development with C++」（MSVC 最低 14.38、Windows SDK 最低 10.0.22621.0）
 - Git LFS
 
-`data/processed` 嘅高度圖、道路同建築物 glTF 同小地圖係生成嘅，唔入 git；`data/raw` 都唔入 git。烘焙之前要先喺本機跑 `python tools/run_pipeline.py`（睇 `data/README.md`）。入 git 嘅只有 `warp_lut.bin` 同 `golden_warp.csv`。`manifest.json`、`spawns.json`、`spawn_roads.json`、`landmarks.json`、`road_names.json` 同 tiles 一齊喺本機生成。
+`data/processed` 嘅高度圖、道路同建築物 glTF 同小地圖係生成嘅，唔入 git；`data/raw` 都唔入 git。烘焙之前要先喺本機跑 `python tools/run_pipeline.py`（睇 `data/README.md`）。`data/processed` 入面冇嘢入 git。`manifest.json`、`spawns.json`、`spawn_roads.json`、`landmarks.json`、`road_names.json` 同 tiles 一齊喺本機生成。
 
 ## 步驟
 
@@ -47,11 +47,11 @@ F9 切換低／中畫質。中係引擎 scalability High：Nanite、software Lum
 ## 座標工具
 
 ```bat
-python tools/hkwarp/convert.py --lat 22.2849 --lon 114.1583
-python tools/hkwarp/convert.py --x-cm 0 --y-cm 0    # Unreal 厘米，北係 -Y
+python tools/hkframe/convert.py --lat 22.396457 --lon 113.977785
+python tools/hkframe/convert.py --x-cm 0 --y-cm 0    # Unreal 厘米，北係 -Y
 ```
 
-遊戲內 `HK.ToGame <lat> <lon>` 傳送，`HK.ToLatLon` 印出玩家經緯度。兩邊都讀 `data/processed/warp_lut.bin`。
+遊戲內 `HK.ToGame <lat> <lon>` 傳送，`HK.ToLatLon` 印出玩家經緯度。兩邊都用 `data/processed/manifest.json` 嘅 `frame` 原點同 `shared/hk_frame.h`。
 
 ## 重造中間檔
 

@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 // The one place that maps pipeline game metres to Unreal centimetres and back.
-// Pipeline data (manifest, spawns, landmarks, warp, glTF) is right-handed: +X east, +Y north, +Z up.
+// Pipeline data (manifest, spawns, landmarks, glTF) is right-handed: +X east, +Y north, +Z up.
 // Unreal is left-handed: with +X east and +Z up, +Y points south. So north maps to -Y.
 // Mapping +Y north straight onto UE +Y mirrors the city east-west on screen.
 namespace HKAxes

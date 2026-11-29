@@ -91,7 +91,7 @@ def ground_lift(highway: str) -> float:
 
 
 def make_road(xy, terrain_z, highway, lanes, mode, layer, horizontal, keys=None, perp=None, oneway=False) -> dict:
-    """One road way. perp is the warp scale across the road (defaults to horizontal).
+    """One road way. perp is the scale across the road (defaults to horizontal; both 1.0 at 1:1).
     A one-way road's points run in its legal direction."""
     width, lanes = road_game_width(highway, lanes, horizontal if perp is None else perp)
     n = len(xy)

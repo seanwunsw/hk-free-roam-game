@@ -11,7 +11,7 @@
 - MSVC 最低 14.38（建議 14.44 至 14.50）；Windows SDK 最低 10.0.22621.0（預設 10.0.26100.0）。舊過呢啲，UBT 會一開始就報錯
 - Git LFS（只用喺手作檔：`data/characters` 嘅 `*.vrm` 同動畫 `*.glb`、`data/props` 嘅 `*.glb`，合共約 21 MB）
 
-`data/processed` 嘅 tile、高度圖、小地圖係生成嘅，**唔入 git**。新 clone 要先喺本機跑一次 `python tools/run_pipeline.py`（要先下載 `data/raw`，睇 `data/README.md`），先烘焙得到。入 git 嘅只有 `warp_lut.bin` 同 `golden_warp.csv`，見 `docs/LFS_BUDGET.md`。
+`data/processed` 嘅 tile、高度圖、小地圖係生成嘅，**唔入 git**。新 clone 要先喺本機跑一次 `python tools/run_pipeline.py`（要先下載 `data/raw`，睇 `data/README.md`），先烘焙得到。`data/processed` 入面冇嘢入 git，見 `docs/LFS_BUDGET.md`。
 
 歷史改寫之後，commit `63b701b` 嘅 message 仍然寫住 `data: hk-bake13 tiles (v0.1.0 milestone)`，但嗰個 commit 而家只改 `warp_lut.bin`，已經冇咗啲 tiles。完整嘅 bake13 tiles 只喺舊 repo（將會改名做 `hk-free-roam-game-archive`）嘅 `v0.1.0`（`bfe94c4c`，舊 commit `1160ce32`）。
 
@@ -86,11 +86,11 @@ HK.ToLatLon
 
 ## 座標
 
-遊戲資料（manifest、spawns、landmarks、warp）係米，+X 東、+Y 北、Z 向上。Unreal 係左手座標，所以喺 Unreal 入面北係 −Y：`ue_cm = (東, −北, 上) × 100`，只經 `HKAxes.h` 轉換。`convert.py` 同 `HK.ToLatLon` 用嘅係 Unreal 厘米（編輯器見到嘅座標）。Python 同 C++ 用同一份 `data/processed/warp_lut.bin`。
+地圖係 1:1：遊戲米 = HK1980 方格網（EPSG:2326）減原點（`world.json` 嘅 `frame`，而家係屯門 E 815750 / N 828800）。遊戲資料（manifest、spawns、landmarks）係米，+X 東、+Y 北、Z 向上（mPD）。Unreal 係左手座標，所以喺 Unreal 入面北係 −Y：`ue_cm = (東, −北, 上) × 100`，只經 `HKAxes.h` 轉換。`convert.py` 同 `HK.ToLatLon` 用嘅係 Unreal 厘米（編輯器見到嘅座標）。Python（`tools/hkframe/hk80.py`）同 C++（`shared/hk_frame.h`）用同一條公式，兩邊都用 `tools/tests/fixtures/golden_hk80.csv` 驗到 2 mm 以內。
 
 ```bat
-python tools/hkwarp/convert.py --lat 22.2849 --lon 114.1583
-python tools/hkwarp/convert.py --x-cm -80011 --y-cm 225634
+python tools/hkframe/convert.py --lat 22.396457 --lon 113.977785
+python tools/hkframe/convert.py --x-cm 1719 --y-cm 20952
 ```
 
 ## 資料出處
@@ -99,4 +99,4 @@ python tools/hkwarp/convert.py --x-cm -80011 --y-cm 225634
 
 ## 已知、未玩過
 
-呢個 repo 係喺冇 Unreal Editor 嘅環境寫嘅。Pipeline、預覽圖同 warp 單元測試跑過；編輯器編譯、烘焙、步行、揸車、飛行、手感同幀數未跑過。未測嘅部分寫喺 `docs/STATUS.md`。
+呢個 repo 係喺冇 Unreal Editor 嘅環境寫嘅。Pipeline、預覽圖同座標單元測試跑過；編輯器編譯、烘焙、步行、揸車、飛行、手感同幀數未跑過。未測嘅部分寫喺 `docs/STATUS.md`。
