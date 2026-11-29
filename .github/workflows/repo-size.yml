@@ -27,3 +27,5 @@ jobs:
         run: |
           python3 -m pip install --user pytest
           python3 -m pytest tools/tests/test_check_repo_size.py -q
+      - name: hkmap unit tests (stdlib + pytest, local HTTP server, no network)
+        run: python3 -m pytest tools/tests/test_hkmap.py -q
