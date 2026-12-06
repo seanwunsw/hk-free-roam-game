@@ -24,6 +24,14 @@ Commit ids before 2026-11-28 were rewritten when generated map data was removed.
 - **呢部機未跑屯門 pipeline。** 之前 box 嗰次（混合帶喺 TB 入面、路肩 16 m）嘅數字 — 純 TB 44.8%、路 p90 1.30 m、海岸 N/S 10.9、ribbon 最大斜度 12.9 — 唔再描述呢棵樹，唔好當係而家嘅結果。`pytest tools/tests` 喺冇 `data/processed` 嘅情況下係 186 passed、8 skipped。純 TB 覆蓋、路同 TB 嘅 p90（TB 邊 0–30 / 30–90 / 90 m 以外）、最大路斜、每條縫嘅 S3、海岸 v1 結果，同兩次 `terrain.r16` 嘅 sha256，要 6 幅 Open3Dhk 下載完再補上呢度。
 - **未測**：UE 匯入新 r16（actor z、ScaleZ 212、1 m 間距 Landscape 嘅記憶體同 streaming）、MSVC 編譯、PIE、Windows 上跑 pipeline。呢個環境冇 Unreal Editor，亦冇 MSVC，所以未編譯、未烘焙、未進入 Play。
 
+## Open3Dhk 建築準備（PR D1，Python）
+
+- `tools/pipeline/open3dhk_d1.py` 讀 `hkmap prepare` 嘅 BUILDING glTF。貼圖兩邊都係 2 嘅冪、最長邊 ≤1024，唔放大。`alphaMode` BLEND 改做 MASK（UE Masked）；OPAQUE 唔動。搵唔到嘅貼圖計入 unresolved，唔會靜靜刪走。
+- 碰撞（`tools/pipeline/collision_proxies.py`，REBUILD §3b 已批嗰版）：0.5 m 屋頂柵格、1D k-means 1–4 層、每層相連部分一個凸包、頂 = 嗰層 p98、hull 面積大過格面積 5% 就喺 x 或 y 試 9 條切線、每棟最多 8 個 hull、揀體積比最接近 1 嘅層數。門檻冇改：成組中位數 ≤1.15、p95 ≤1.35、每棟 ≤8 hull。平台隱形牆嗰啲 C1–C5 提案未做，hull 上限亦冇放寬到 12。
+- FarGrid flag：屋頂 p98 減樓底 > 30 m。呢度只寫旗。放去 FarGrid（cell 102400 cm、range 500000 cm）、唔再放 MainGrid，係 D2，未寫。
+- 合成測試過咗：盒（1 個 hull、體積比約 1）、L 形會切開、平台加 40 m 塔會用多過一層而且標 FarGrid、10 座分開嘅樓收到 8 個 hull 就停。門檻數字本身有測試鎖住（1.15 / 1.35 / 8），放寬就會失敗。加咗呢啲測試之後，`pytest tools/tests` 係 195 passed、8 skipped（要 `data/processed` 嘅仍然跳過）。
+- **未測**：屯門 1,410 棟嘅真實體積比同 p95（要 prepared mesh；如果唔過就照實報，唔會改門檻）。貼圖喺真實 LandsD 檔未跑。UE 匯入、MSVC、PIE 都未做。D2 未開始。
+
 ## 里程碑
 
 | 里程碑 | 內容 | 狀態 |
