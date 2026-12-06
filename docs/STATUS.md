@@ -13,17 +13,16 @@ Commit ids before 2026-11-28 were rewritten when generated map data was removed.
 - 海岸門檻改咗（Sean 2026-11-29 14:21 批）：離岸 ≥20 m 嘅海 ≥99% 低過 −2 m（樣本 ≥500），加方向檢查（R ≤0.3、相對方向失敗率 ≤2 倍）。而家 100%（n 1,075），R 0.026，E/W 1.09、N/S 1.02、NW/SE 1.06。舊門檻（全部海格）係 86.3%，唔過嘅格全部喺岸邊（岸邊帶 71.8%，只報）。
 - `manifest.landscape.encoding` 寫明 r16 實際編碼（PR C 之後係 `hk_z47750_scalez212`，見下面）。
 
-## Open3Dhk TB 地形（PR C，2026-11-29，box 跑）
+## Open3Dhk TB 地形（PR C）
 
-- region 入面 6 幅（6-SW-1C/1D/6A/6B/6C/6D）嘅地面改用地政總署 Open3Dhk `TERRAIN(TB)` 網格，1 m 間距（`tools/pipeline/terrain_tb.py`）；region 外面嘅 350 m 邊仍然係 SRTM，加咗 region 嘅 TB − SRTM 陸地中位數偏移（−3.5 m），喺 TB 邊 30 m 內混合。
-- 接縫：每格由「名義上包住佢嗰幅」出，邊界線取平均；|δ| > 5 cm 嘅位置兩邊各 8 m 線性 feather。6A|6C 源數據最大 0.337 m（政府數據本身嘅級），feather 23 格、斜度 2.11 cm/m；其餘 6 條 ≤5 cm。門檻（REBUILD v1：剩低 ≤5 cm、斜度 ≤3 cm/m）過；GSE 嘅 S1–S4 未採用。
-- 高度編碼轉咗做全港固定值：`z_cm = 47750 + (r16 − 32768) × 212 / 128`（每級 1.656 cm，−65.2 … 1020.2 mPD）。encoder、`manifest.landscape`（`z_offset_cm`、`encoding`）同 `ImportLandscape`（actor z = `z_offset_cm`，ScaleZ 212）一齊改；舊 manifest 冇 `z_offset_cm` 會拒絕匯入。world.json 拎走咗 `landscape_z_scale_cm` 512。
-- Landscape：2206 × 2521 頂點，間距正好 1 m（35 × 40 components），`terrain.r16` 11,122,652 bytes。pipeline 76 秒，峰值 RAM 1.7 GB。
-- decode 對源：用 manifest 嘅數 decode `terrain.r16`，喺冇被混合、feather、夾或者挖路改過嘅 1,445,600 個 TB 頂點（TB 嘅 53%），最大誤差 0.828 cm（半級 0.828 cm）。
-- 路、出生點、水喺 TB 上面：地面路中線減 TB 中位數 0.18 m、p90 0.47 m；出生點 0.07 m；內陸水 0.15 m（水面抬高 15 cm）。出生點離 TuenMun_0 釘 20.6 m，車 23.6 m，喺路上。
-- **海岸門檻唔過（`report.ok = false`）**：離岸 ≥20 m 嘅海 100%（n 68,636），R 0.11，但 N/S 失敗率比例 10.9（S 18.2% 對 N 1.7%），超過 2。2,420 個唔過嘅格全部係挖路時路肩抬高咗嘅海堤邊（離岸 ≤3 m，屯門河兩岸），挖路之前嘅地形係 0 格唔過。點處理要 Sean 決定。
-- TB 喺 OSM 海入面有 101,687 個頂點（屯門河河道，TB 中位數 +0.82 mPD）；海陸照用 OSM，所以河道壓到 −2 m 以下。
-- **未測**：UE 匯入新 r16（actor z、ScaleZ 212、1 m 間距 Landscape 嘅記憶體同 streaming）、MSVC 編譯、PIE。
+- region 入面 6 幅（6-SW-1C/1D/6A/6B/6C/6D）嘅地面用地政總署 Open3Dhk `TERRAIN(TB)` 網格，1 m 間距（`tools/pipeline/terrain_tb.py`）。TB 用到自己嘅邊，唔再喺幅入面食走一條混合帶。幅外面（包括窿）先至 90 m smoothstep：由最近嗰格 TB 嘅值，去到 SRTM 加本地陸地偏移（TB 邊 150 m 內、每格 150 m 嘅 TB−SRTM 中位數，向外用最近嗰格，再平滑）。`world.json` `terrain.blend_m` 仍然係 90。長遠用地政總署 5 m DTM 做邊。
+- 路肩：TB 上面地面同隧道都係 3 m；SRTM 邊先至用返 16 m（地面）同 28 m（隧道）。建築基腳高度喺挖路之後、量化咗嘅地形度樣。
+- 路中線喺 `prepare_roads` 裁到 Landscape 邊入面一格。裁完如果仲有點超出呢個範圍，pipeline 會 raise。隧道／橋嘅模式仍然用成條 OSM way 嘅長度，唔係裁剩嗰截。
+- 接縫：每格由「名義上包住佢嗰幅」出，邊界線取平均；|δ| > 5 cm 嘅位置兩邊各 8 m 線性 feather（6A|6C 用 12 m，`terrain.feather_m_by_seam`）。門檻（REBUILD v1：剩低 ≤5 cm、斜度 ≤3 cm/m）冇改。S3 只報、唔係門檻：用量化同挖路之前嘅 float 高度，公式仍然係 row k 嘅四點差分，TIN 邊行保留，同 `max(0.15 m, 兩幅各自 k±4 行 roughness + 0.05 m)` 比。S1（δ 嘅有號中位數）保留。
+- 高度編碼冇改：`z_cm = 47750 + (r16 − 32768) × 212 / 128`（每級 1.656 cm，−65.2 … 1020.2 mPD）。encoder、`manifest.landscape`（`z_offset_cm`、`encoding`）同 `ImportLandscape`（actor z = `z_offset_cm`，ScaleZ 212）一齊用；舊 manifest 冇 `z_offset_cm` 會拒絕匯入。
+- 海岸門檻冇改，仍然係公尺版 v1：離岸 ≥20 m 嘅海 ≥99% 低過 −2 m（樣本 ≥500），方向 R ≤0.3，相對方向失敗率 ≤2 倍。`terrain.coast_gate` 仍然係 `"v1"`，`terrain.channel_ramp_m` 仍然係 0。方案 D 同河岸斜坡都未開，等 Sean 揀。方案 D 嘅 E/W profile 係 2D 最佳 dy 嗰一行，陣列邊 12 m 內嘅樣本唔計（唔再 `%` 包邊）；N/S 仍然係 dx = 0 嗰切，只報。
+- **呢部機未跑屯門 pipeline。** 之前 box 嗰次（混合帶喺 TB 入面、路肩 16 m）嘅數字 — 純 TB 44.8%、路 p90 1.30 m、海岸 N/S 10.9、ribbon 最大斜度 12.9 — 唔再描述呢棵樹，唔好當係而家嘅結果。`pytest tools/tests` 喺冇 `data/processed` 嘅情況下係 186 passed、8 skipped。純 TB 覆蓋、路同 TB 嘅 p90（TB 邊 0–30 / 30–90 / 90 m 以外）、最大路斜、每條縫嘅 S3、海岸 v1 結果，同兩次 `terrain.r16` 嘅 sha256，要 6 幅 Open3Dhk 下載完再補上呢度。
+- **未測**：UE 匯入新 r16（actor z、ScaleZ 212、1 m 間距 Landscape 嘅記憶體同 streaming）、MSVC 編譯、PIE、Windows 上跑 pipeline。呢個環境冇 Unreal Editor，亦冇 MSVC，所以未編譯、未烘焙、未進入 Play。
 
 ## 里程碑
 

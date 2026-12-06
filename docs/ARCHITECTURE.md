@@ -36,7 +36,7 @@ Landscape 高度常數係全港固定（`frame.landscape_z_offset_cm` 47750、`f
 
 glTF 係 Y-up 米（X 東、Y 上、Z 北）。檔尾 HKGM chunk 寫住 BIN 入面每個 primitive 嘅 byte offset，烘焙器唔靠 Interchange 嚟猜軸。轉去 Unreal 厘米時用 `(x, −z, y) × 100`，再按每個三角形嘅幾何法線決定要唔要交換索引。`terrain.r16` 第 0 行係南邊；烘焙時倒轉行次序，Landscape 放喺北邊界 `Y = −max_y × 100`。
 
-Landscape：試點 2206×2521 頂點，間距正好 1 米，每 section 63 quad、每 component 1 section，即 35×40 components。`terrain.r16` 小端 uint16，第 0 行係南；`z_cm = 47750 + (v − 32768) × 212 / 128`，每單位 1.656 厘米。region 嘅 Open3Dhk sheet 入面係 TB 網格，外邊係 SRTM（`tools/pipeline/terrain_tb.py`）。Landscape、海平面、水 physics volume、車同直升機唔空間卸載（車同直升機係 always loaded，唔會因為 cell 卸載而被刪走）；建築、路同停機坪先至卸載。無人嘅車腳下冇地面（路未載入）時會關重力，唔會跌到 KillZ。重新烘焙會先刪舊 `HKWorld.umap` 同 `__ExternalActors__`／`__ExternalObjects__/Maps/HKWorld`。Loading range 目標 250000 厘米（2.5 公里）。HLOD layer 係 Instancing，但 proxy mesh 要另外跑 World Partition HLOD builder，呢份烘焙唔生成。
+Landscape：試點 2206×2521 頂點，間距正好 1 米，每 section 63 quad、每 component 1 section，即 35×40 components。`terrain.r16` 小端 uint16，第 0 行係南；`z_cm = 47750 + (v − 32768) × 212 / 128`，每單位 1.656 厘米。region 嘅 Open3Dhk sheet 入面係 TB 網格，用到幅邊；幅外面 90 m smoothstep 由 TB 邊嘅值去到 SRTM 加本地偏移（`tools/pipeline/terrain_tb.py`）。Landscape、海平面、水 physics volume、車同直升機唔空間卸載（車同直升機係 always loaded，唔會因為 cell 卸載而被刪走）；建築、路同停機坪先至卸載。無人嘅車腳下冇地面（路未載入）時會關重力，唔會跌到 KillZ。重新烘焙會先刪舊 `HKWorld.umap` 同 `__ExternalActors__`／`__ExternalObjects__/Maps/HKWorld`。Loading range 目標 250000 厘米（2.5 公里）。HLOD layer 係 Instancing，但 proxy mesh 要另外跑 World Partition HLOD builder，呢份烘焙唔生成。
 
 ## 玩法物件
 
