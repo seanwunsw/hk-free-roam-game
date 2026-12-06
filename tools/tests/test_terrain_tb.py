@@ -156,25 +156,110 @@ def test_compose_tb_inside_srtm_outside_blended(two_sheets):
     out, info = ttb.compose(base, is_land, tb, land, land_min_m=0.6, sea_max_m=-2.0)
     has = np.isfinite(tb["height"])
     w = info["weight"]
-    # Deep inside the sheets: TB exactly. Outside: SRTM + the region's land offset.
+    # The blend sits outside the sheets, so every TB land vertex, including the edge cell, is TB.
+    land_tb = has & is_land
+    assert land_tb.any() and np.allclose(out[land_tb], tb["height"][land_tb].astype(np.float32), atol=1e-5)
+    assert info["blend_side"] == "outside"
     core = has & (w >= 1.0)
-    assert np.allclose(out[core], tb["height"][core].astype(np.float32))
-    expect_offset = float(np.median(tb["height"][core & is_land] - 3.0))
-    assert abs(info["srtm_offset_on_land_m"] - round(expect_offset, 3)) < 1e-9
+    assert core.any() and np.allclose(out[core], tb["height"][core].astype(np.float32))
+    # The first land vertex outside the east edge follows the TB edge, not raw SRTM (3 m).
+    xs = land["min_x"] + np.arange(nx) * land["spacing_x"]
+    j = ny // 2
+    east = np.flatnonzero(~has[j] & (xs > 700.0))
+    edge_i = int(np.flatnonzero(has[j])[-1])
+    assert east.size and abs(float(out[j, east[0]]) - float(tb["height"][j, edge_i])) < 1.0
+    assert abs(float(out[j, east[0]]) - 3.0) > 5.0
+    # Outside: SRTM + a local offset that follows the TB edge (the plane tilts ~19 m over the region),
+    # so the edge residual is far below what one region-wide offset leaves.
+    off = info["srtm_offset"]
+    assert off["tiles"] > 4 and off["tile_median_max_m"] - off["tile_median_min_m"] > 5.0
+    assert off["edge_residual_abs_p90_m"] < 0.5 * off["edge_residual_abs_p90_with_global_m"]
     outside = ~has & is_land
-    assert np.allclose(out[outside], max(3.0 + expect_offset, 0.6), atol=1e-5)
-    # The blend band spreads the TB/SRTM mismatch over BLEND_M instead of a cliff at the sheet edge.
-    assert ((w > 0) & (w < 1)).any()
-    row = out[ny // 2, :].astype(np.float64)
-    mismatch = abs(float(tb["height"][ny // 2, np.isfinite(tb["height"][ny // 2])][0]) - float(row[0]))
-    assert mismatch > 5.0
-    assert np.abs(np.diff(row)).max() <= mismatch * land["spacing_x"] / ttb.BLEND_M + 0.1
-    # OSM sea stays sea.
+    assert (out[outside] >= 0.6 - 1e-6).all()
+    # No cliff anywhere on land: the plane rises 0.04-0.08 m per 4 m vertex.
+    gy, gx = np.gradient(out.astype(np.float64), land["spacing_y"], land["spacing_x"])
+    inland = is_land & (ys[:, None] > -340.0)  # away from the sea strip's coast step
+    assert np.hypot(gx, gy)[inland].max() < 0.1
+    # p50 is the outside blend. The reported max includes the land cell beside the sea cut,
+    # whose gradient sees the seabed, so it is not a blend cliff.
+    assert info["blend_band_slope"]["p50"] < 0.05
+    assert info["blend_band_slope"]["where"] == "outside TB"
+    # OSM sea stays sea (hard cut, channel_ramp_m = 0).
     assert (out[~is_land] <= -2.0).all()
     # Untouched = full TB weight, not feathered, land.
     assert not (info["untouched"] & tb["feathered"]).any()
     assert not (info["untouched"] & (w < 1.0)).any()
-    assert info["untouched"].sum() > 0.8 * core.sum()
+    assert info["untouched"].sum() > 0.8 * (core & is_land).sum()
+
+
+def test_local_offset_recovers_tile_medians_and_fills_outward():
+    land = {"spacing_x": 1.0, "spacing_y": 1.0}
+    diff = np.zeros((300, 300))
+    diff[:, 150:] = 4.0
+    valid = np.zeros_like(diff, dtype=bool)
+    valid[:, 100:200] = True
+    field, info = ttb.local_offset(diff, valid, land, tile_m=50.0, min_n=100)
+    assert info["tiles"] == 12 and info["tile_median_min_m"] == 0.0 and info["tile_median_max_m"] == 4.0
+    # Far west takes the western tiles, far east the eastern ones; smooth in between.
+    assert abs(field[150, 5]) < 1e-3 and abs(field[150, 295] - 4.0) < 1e-3
+    assert np.abs(np.diff(field[150])).max() < 0.2
+
+
+def test_channel_ramp_runs_from_tb_at_the_bank_to_the_seabed():
+    land = {"spacing_x": 1.0, "spacing_y": 1.0, "min_x": 0.0, "min_y": 0.0}
+    ny, nx = 40, 60
+    is_land = np.zeros((ny, nx), dtype=bool)
+    is_land[:, :20] = True
+    is_land[:, 40:] = True  # a 20 m channel
+    tbh = np.full((ny, nx), 1.0, dtype=np.float32)
+    tb = {"height": tbh, "feathered": np.zeros((ny, nx), dtype=bool)}
+    base = np.where(is_land, 3.0, -5.0).astype(np.float32)
+    cut, info0 = ttb.compose(base, is_land, tb, land, 0.6, -2.0, blend_m=5.0, offset_tile_m=20.0)
+    ramp, info4 = ttb.compose(base, is_land, tb, land, 0.6, -2.0, blend_m=5.0, offset_tile_m=20.0, channel_ramp_m=4.0)
+    assert (cut[~is_land] <= -2.0).all()
+    # 1 m from land: a = 1/4 -> 0.75 * 1 + 0.25 * -5; >= 4 m from land: the seabed cut.
+    assert abs(ramp[20, 20] - (0.75 * 1.0 + 0.25 * -5.0)) < 1e-5
+    assert np.allclose(ramp[:, 24:36], cut[:, 24:36])
+    assert info4["channel"]["W4m"]["bank_step_median_m"] < info0["channel"]["W0m"]["bank_step_median_m"]
+    assert set(info0["channel"]) == {"W0m", "W4m", "W8m"}
+
+
+def test_s3_keeps_the_seam_row_and_compares_it_to_interior_roughness():
+    """Row-k delta stays (a TIN edge is not dropped). S3 is report-only against k±4 roughness."""
+    ny, nx = 30, 50
+    own_a = np.full((ny, nx), 5.0)
+    own_b = np.full((ny, nx), 5.0)
+    k = 24
+    own_b[:, k] = 5.30  # TIN edge on the seam row only
+    own_b[:, k + 5] = 5.25  # interior stencil neighbour, four cells off the seam (centre k+4)
+    height = own_b.copy()
+    height[:, :k] = own_a[:, :k]
+    height[:, k] = 0.5 * (own_a[:, k] + own_b[:, k])
+    tb = {
+        "own": {"A": own_a, "B": own_b},
+        "report": {"seams": [{"pair": "A|B", "axis": "x", "line": [2, ny - 2, k], "feather_m": 8.0}]},
+    }
+    land = {"spacing_x": 1.0, "spacing_y": 1.0}
+    row = ttb.seam_proposal_info(height, tb, land)[0]
+    assert row["S1_signed_median_m"] == 0.3  # the seam row, not the flat interior
+    assert row["S2_max_abs_delta_m"] == 0.3
+    assert row["S3_interior_roughness_m"] == 0.5
+    assert row["S3_allowance_m"] == 0.55
+    assert row["S3_within_allowance"]
+    assert abs(height[10, k] - 5.15) < 1e-9  # the edge row is still in the merged height
+
+    # Same seam step on the terrain, but a flat interior: 0.20 m is over 0.15 m and the report says so.
+    # Nothing here turns that into a failing seam gate.
+    kink = np.full((ny, nx), 5.0)
+    kink[:, k + 1] = 5.10
+    flat = {"own": {"A": np.full((ny, nx), 5.0), "B": np.full((ny, nx), 5.30)},
+            "report": {"seams": [{"pair": "A|B", "axis": "x", "line": [2, ny - 2, k], "feather_m": 8.0}]}}
+    over = ttb.seam_proposal_info(kink, flat, land)[0]
+    assert over["S3_float_max_cross_step_m"] == 0.2
+    assert over["S3_interior_roughness_m"] == 0.0
+    assert over["S3_allowance_m"] == 0.15
+    assert not over["S3_within_allowance"]
+    assert over["S1_signed_median_m"] == 0.3
 
 
 def test_building_base_report(two_sheets):
@@ -220,8 +305,9 @@ def test_processed_r16_decodes_to_the_tb_source():
     keep = np.fromfile(PROCESSED / "terrain_tb_untouched.u8", dtype=np.uint8).reshape(shape).astype(bool)
     z = (land["z_offset_cm"] + (raw.astype(np.float64) - land["height_mid"]) * land["z_scale_cm"] / 128.0) / 100.0
     half = land["z_scale_cm"] / 128.0 / 200.0
+    # Pure TB (not feathered, clamped, sea-cut or carved) covers at least half the survey.
+    # The blend is outside TB, so it does not eat this share.
     assert keep.sum() >= 0.5 * np.isfinite(source).sum()
     assert np.abs(z[keep] - source[keep]).max() <= half + 1e-4
-    # And the whole TB area stays close: feather and blend are local.
     tb = np.isfinite(source)
     assert np.median(np.abs(z[tb] - source[tb])) <= half + 1e-4

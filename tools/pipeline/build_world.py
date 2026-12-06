@@ -811,7 +811,10 @@ def prepare_roads(frame, extracted, height, landscape, log: Log) -> list[dict]:
     log(f"preparing {len(extracted['roads'])} roads")
     prepared = []
     wet_samples = 0
+    clipped_ways = 0
     junctions = road_graph.junction_keys([road["ll"] for road in extracted["roads"]])
+    # One cell in from the edge. Samples on or past the edge row read the carved edge, not the hill.
+    xmin, ymin, xmax, ymax = roadnet.landscape_road_bounds(landscape)
     for road, jkeys in zip(extracted["roads"], junctions):
         ll = road["ll"]
         gx, gy = frame.lonlat_to_game_m(ll[:, 0], ll[:, 1])
@@ -820,38 +823,45 @@ def prepare_roads(frame, extracted, height, landscape, log: Log) -> list[dict]:
         if resampled is None:
             continue
         xy, keys = resampled
-        min_xy = xy.min(axis=0)
-        max_xy = xy.max(axis=0)
-        if max_xy[0] < landscape["min_x"] or min_xy[0] > landscape["max_x"]:
+        pieces = roadnet.clip_centerline(xy, keys, xmin, ymin, xmax, ymax)
+        if not pieces:
             continue
-        if max_xy[1] < landscape["min_y"] or min_xy[1] > landscape["max_y"]:
-            continue
-        # 1:1 frame: no horizontal or across-road scale; game length is real length.
+        if len(pieces) != 1 or len(pieces[0][0]) != len(xy):
+            clipped_ways += 1
+        # 1:1 frame: no horizontal or across-road scale. Tunnel length is the whole OSM way.
         horizontal = 1.0
         perp = 1.0
-        terrain_z = np.asarray(bilinear(height, xy[:, 0], xy[:, 1], landscape), dtype=np.float64)
         real_length = float(np.hypot(np.diff(gx), np.diff(gy)).sum())
         mode = "ground"
         if road["tunnel"] and real_length >= 90.0:
             mode = "tunnel"
         elif road["bridge"]:
             mode = "bridge"
-        if mode == "ground":
-            # A ground road whose samples land on seabed is a seawall, pier or
-            # causeway thinner than the terrain grid: keep it at shore height.
-            wet = terrain_z < LAND_MIN_M
-            wet_samples += int(wet.sum())
-            terrain_z = np.where(wet, LAND_MIN_M, terrain_z)
-        made = roadnet.make_road(
-            xy, terrain_z, road["highway"], road["lanes"], mode, road.get("layer", 0), horizontal, keys,
-            perp=perp, oneway=bool(road.get("oneway")),
-        )
-        made["name_zh"] = road.get("name_zh", "")
-        made["name_en"] = road.get("name_en", "")
-        prepared.append(made)
+        for pxy, pkeys in pieces:
+            terrain_z = np.asarray(bilinear(height, pxy[:, 0], pxy[:, 1], landscape), dtype=np.float64)
+            if mode == "ground":
+                # A ground road whose samples land on seabed is a seawall, pier or
+                # causeway thinner than the terrain grid: keep it at shore height.
+                wet = terrain_z < LAND_MIN_M
+                wet_samples += int(wet.sum())
+                terrain_z = np.where(wet, LAND_MIN_M, terrain_z)
+            made = roadnet.make_road(
+                pxy, terrain_z, road["highway"], road["lanes"], mode, road.get("layer", 0), horizontal, pkeys,
+                perp=perp, oneway=bool(road.get("oneway")),
+            )
+            made["name_zh"] = road.get("name_zh", "")
+            made["name_en"] = road.get("name_en", "")
+            prepared.append(made)
+    for made in prepared:
+        xy = made["xy"]
+        if xy[:, 0].min() < xmin - 1e-3 or xy[:, 0].max() > xmax + 1e-3 or xy[:, 1].min() < ymin - 1e-3 or xy[:, 1].max() > ymax + 1e-3:
+            raise RuntimeError("road centreline left the landscape")
     tunnels = sum(1 for road in prepared if road["mode"] == "tunnel")
     bridges = sum(1 for road in prepared if road["mode"] == "bridge")
-    log(f"roads kept {len(prepared)}  bridges {bridges}  open-cut tunnels {tunnels}  ground samples lifted to shore {wet_samples}")
+    log(
+        f"roads kept {len(prepared)}  bridges {bridges}  open-cut tunnels {tunnels}  "
+        f"ground samples lifted to shore {wet_samples}  ways clipped to the landscape inset {clipped_ways}"
+    )
     return prepared
 
 
@@ -1566,9 +1576,13 @@ def write_land_mask(out: Path, frame, landscape, land, extract, grids, log: Log)
     return coastmask.LandMask(out)
 
 
-def coast_agreement(stored: np.ndarray, is_land: np.ndarray, landscape, frame, extract, spawns, log: Log) -> dict:
-    """How well the stored terrain matches the OSM land/sea mask on the landscape grid."""
-    from tools.pipeline.check_coast import agreement, offshore_gate
+def coast_agreement(stored: np.ndarray, is_land: np.ndarray, landscape, frame, extract, spawns, log: Log,
+                    natural: np.ndarray | None = None, tb_height: np.ndarray | None = None, options: dict | None = None) -> dict:
+    """How well the stored terrain matches the OSM land/sea mask on the landscape grid.
+
+    "offshore" is the approved gate (v1). "option_d" (GSE proposal) is always computed for
+    information and decides the coast check only when terrain.coast_gate is "d"."""
+    from tools.pipeline.check_coast import agreement, offshore_gate, option_d
 
     import shapely
 
@@ -1585,6 +1599,19 @@ def coast_agreement(stored: np.ndarray, is_land: np.ndarray, landscape, frame, e
     if player and not _land_at_game(is_land, landscape, player["x_m"], player["y_m"]):
         wet.append(player["id"])
     result["spawns_over_sea"] = wet
+    opt = options or terrain_options({})
+    result["gate_mode"] = opt["coast_gate"]
+    if natural is not None and tb_height is not None:
+        result["option_d"] = option_d(stored, natural, is_land, tb_height, landscape["spacing_x"], landscape["spacing_y"],
+                                      fringe_m=opt["open_sea_fringe_m"], inside=inside, offshore=result["offshore"])
+        d = result["option_d"]
+        reg = d["registration"]
+        log(
+            f"coast option D ({'GATE' if opt['coast_gate'] == 'd' else 'info only'}): stored offshore ok {d['stored_offshore_ok']}  "
+            f"carve fringe {json.dumps(d['carve_fringe'])}  shift scan E/W best {reg['ew']['best_m']} m drop {reg['ew']['drop_8m']} "
+            f"constrained {reg['ew']['constrained']}  N/S best {reg['ns']['best_m']} m drop {reg['ns']['drop_8m']} (report only)  "
+            f"2-D best {reg['best_2d_m']}  ok {d['ok']}"
+        )
     log(
         f"coast agreement: OSM sea below 0 {result['sea_below_0_pct']}%  <= -{SEABED_DROP_M:g} m {result['sea_below_seabed_pct']}%  "
         f"OSM land above 0 {result['land_above_0_pct']}%  spawns over sea {len(wet)}"
@@ -1618,11 +1645,36 @@ def _landscape_pad_m(frame, landscape) -> float:
     )
 
 
-def _open_sea_grid(is_land: np.ndarray, landscape, fringe_cells: float = 2.0) -> np.ndarray:
-    """Sea vertices more than `fringe_cells` grid steps from OSM land."""
+OPEN_SEA_FRINGE_M = 2.0
+COAST_GATE_MODES = ("v1", "d")
+
+
+def terrain_options(config) -> dict:
+    """Terrain/coast knobs from world.json "terrain" (all optional). The defaults are the approved
+    behaviour; coast_gate "d" and channel_ramp_m > 0 are GSE proposals waiting on Sean."""
+    opt = dict(config.get("terrain") or {})
+    out = {
+        "blend_m": float(opt.get("blend_m", terrain_tb.BLEND_M)),
+        "offset_tile_m": float(opt.get("offset_tile_m", terrain_tb.OFFSET_TILE_M)),
+        "feather_m": float(opt.get("feather_m", terrain_tb.FEATHER_M)),
+        "feather_m_by_seam": {str(k): float(v) for k, v in (opt.get("feather_m_by_seam") or {}).items()},
+        "open_sea_fringe_m": float(opt.get("open_sea_fringe_m", OPEN_SEA_FRINGE_M)),
+        "channel_ramp_m": float(opt.get("channel_ramp_m", 0.0)),
+        "coast_gate": str(opt.get("coast_gate", "v1")),
+    }
+    if out["coast_gate"] not in COAST_GATE_MODES:
+        raise ValueError(f"terrain.coast_gate must be one of {COAST_GATE_MODES}, got {out['coast_gate']!r}")
+    if out["channel_ramp_m"] < 0:
+        raise ValueError("terrain.channel_ramp_m must be >= 0")
+    return out
+
+
+def _open_sea_grid(is_land: np.ndarray, landscape, fringe_m: float = OPEN_SEA_FRINGE_M) -> np.ndarray:
+    """Sea vertices more than fringe_m metres from OSM land (the road carve may not raise them, and
+    roads over them become decks)."""
     from scipy.ndimage import distance_transform_edt
 
-    return distance_transform_edt(~is_land) > fringe_cells
+    return distance_transform_edt(~is_land, sampling=(landscape["spacing_y"], landscape["spacing_x"])) > fringe_m
 
 
 def _land_at_game(is_land: np.ndarray, landscape, x: float, y: float) -> bool:
@@ -1859,22 +1911,38 @@ def frame_checks(frame, built: dict, config: dict, tol_m: float = 0.001, pin_max
     }
 
 
-def build_tb_terrain(frame, srtm_height: np.ndarray, is_land: np.ndarray, landscape: dict, log: Log, prepared: Path | None = None):
+def build_tb_terrain(frame, srtm_height: np.ndarray, is_land: np.ndarray, landscape: dict, log: Log, prepared: Path | None = None,
+                     options: dict | None = None):
     """Open3Dhk TB inside the region's sheets, SRTM outside (terrain_tb.compose)."""
+    opt = options or terrain_options({})
     prepared = Path(prepared) if prepared is not None else terrain_tb.prepared_dir()
     log(f"TB terrain from {prepared} sheets {', '.join(frame.sheets)}")
     started = time.perf_counter()
-    tb = terrain_tb.build_tb(prepared, list(frame.sheets), (frame.origin_e, frame.origin_n), landscape, log)
-    height, info = terrain_tb.compose(srtm_height, is_land, tb, landscape, LAND_MIN_M, -SEABED_DROP_M)
+    tb = terrain_tb.build_tb(prepared, list(frame.sheets), (frame.origin_e, frame.origin_n), landscape, log,
+                             feather_m=opt["feather_m"], feather_m_by_seam=opt["feather_m_by_seam"])
+    height, info = terrain_tb.compose(srtm_height, is_land, tb, landscape, LAND_MIN_M, -SEABED_DROP_M,
+                                      blend_m=opt["blend_m"], offset_tile_m=opt["offset_tile_m"], channel_ramp_m=opt["channel_ramp_m"])
     report = dict(tb["report"])
     report.update({k: v for k, v in info.items() if k not in ("untouched", "weight")})
+    report["feather_m_by_seam"] = opt["feather_m_by_seam"]
+    report["seam_proposal_info"] = {
+        "note": (
+            "GSE S1-S4, report only (not a gate). S3 is the float cross-seam step before the road carve "
+            "and before quantisation, on cells where the sheets disagree by > 5 cm, using the row-k delta "
+            "(TIN edge rows kept). Compared with max(0.15 m, both sheets' own k±4 roughness + 0.05 m). "
+            "S1 (signed median of that delta) stays so a datum shift is visible."
+        ),
+        "seams": terrain_tb.seam_proposal_info(height, tb, landscape),
+    }
     report["prepared_dir"] = str(prepared)
-    report["building_base_minus_terrain_m"] = terrain_tb.building_base_report(tb["anchors"], height, landscape)
     report["seconds"] = round(time.perf_counter() - started, 1)
     log(
         f"TB terrain {report['tb_vertices']} vertices ({report['tb_pct_of_landscape']}%), SRTM land offset "
-        f"{report['srtm_offset_on_land_m']} m, seam gate ok={report['seam_gate']['ok']}"
+        f"{json.dumps(report['srtm_offset'])}, blend band slope {json.dumps(report['blend_band_slope'])}, seam gate ok={report['seam_gate']['ok']}"
     )
+    log(f"channel ramp {opt['channel_ramp_m']:g} m (0 = hard cut); channel stats {json.dumps(report['channel'])}")
+    for row in report["seam_proposal_info"]["seams"]:
+        log(f"seam info (S1-S4, report only) {json.dumps(row)}")
     for row in report["seams"]:
         log(f"seam {row['pair']} source max {(row['source_delta'] or {}).get('max_m')} m feathered {row['cells_feathered']}")
     return height, {"report": report, "untouched": info["untouched"]}, tb
@@ -1937,7 +2005,9 @@ def build_real(root: Path, config, frame, out: Path, log: Log) -> dict:
     grids = load_srtm(root / "data" / "raw")
     land, extract, coast_stats = build_land_mask(root, raw, extracted, grids, log)
     srtm_height, is_land = build_terrain(frame, grids, landscape, log, land, extract)
-    height, tb_info, tb = build_tb_terrain(frame, srtm_height, is_land, landscape, log)
+    options = terrain_options(config)
+    log(f"terrain options {json.dumps(options)}")
+    height, tb_info, tb = build_tb_terrain(frame, srtm_height, is_land, landscape, log, options=options)
     del srtm_height
     roads = prepare_roads(frame, extracted, height, landscape, log)
     roads = roadnet.merge_parallel(roads, log)
@@ -1948,7 +2018,7 @@ def build_real(root: Path, config, frame, out: Path, log: Log) -> dict:
         "design_grade": road_graph.grade_stats(roads, "design"),
     }
     roads = roadnet.bridge_over_trenches(roads, log)
-    open_sea = _open_sea_grid(is_land, landscape)
+    open_sea = _open_sea_grid(is_land, landscape, options["open_sea_fringe_m"])
 
     def open_sea_at(xs, ys):
         i = np.clip(np.rint((np.asarray(xs) - landscape["min_x"]) / landscape["spacing_x"]).astype(np.int64), 0, open_sea.shape[1] - 1)
@@ -1957,12 +2027,16 @@ def build_real(root: Path, config, frame, out: Path, log: Log) -> dict:
 
     roads = roadnet.deck_over_sea(roads, open_sea_at, log)
     natural = height
-    height = roadnet.carve_terrain(height, roads, landscape, log)
+    height = roadnet.carve_terrain(height, roads, landscape, log, on_tb=np.isfinite(tb["height"]))
     # Road shoulders may build up a seawall fringe, but never raise open sea.
     height = np.where(open_sea, np.minimum(height, natural), height).astype(np.float32)
     # Everything placed on the ground samples what terrain.r16 will store,
     # with Unreal's landscape triangulation.
     stored = quantize_r16(height.astype(np.float64))
+    # Anchor height minus the terrain the building will actually sit on. Pre-carve TB misses the road cut.
+    base_rep = terrain_tb.building_base_report(tb["anchors"], stored, landscape)
+    base_rep["sampled"] = "post-carve quantised terrain"
+    tb_info["report"]["building_base_minus_terrain_m"] = base_rep
 
     def surface_at(xs, ys):
         return sample_ue(stored, landscape["min_x"], landscape["min_y"], landscape["spacing_x"], landscape["spacing_y"], xs, ys)
@@ -2069,6 +2143,9 @@ def build_real(root: Path, config, frame, out: Path, log: Log) -> dict:
     spawn_pts = [spawns["player"]] + list(spawns.get("cars", []))
     on_tb = {
         "ground_road_centre_minus_tb": surface_vs_tb(tb["height"], landscape, centres[:, :2], centres[:, 2]),
+        "ground_road_centre_minus_tb_by_tb_edge_m": terrain_tb.road_vs_tb_bands(
+            tb["height"], landscape, centres[:, :2], centres[:, 2]
+        ),
         "spawn_minus_tb": surface_vs_tb(
             tb["height"], landscape, [[p["x_m"], p["y_m"]] for p in spawn_pts], [p["z_m"] for p in spawn_pts]
         ),
@@ -2110,7 +2187,8 @@ def build_real(root: Path, config, frame, out: Path, log: Log) -> dict:
     )
     del ground_rgb
     write_land_mask(out, frame, landscape, land, extract, grids, log)
-    coast_stats.update(coast_agreement(stored, is_land, landscape, frame, extract, spawns, log))
+    coast_stats.update(coast_agreement(stored, is_land, landscape, frame, extract, spawns, log,
+                                       natural=natural, tb_height=tb["height"], options=options))
     coasts = extracted["coasts"]
     previews = _write_previews(out / "previews", frame, height, landscape, roads, coasts, landmarks["places"], log)
     r16_path = out / "terrain.r16"
@@ -2166,7 +2244,7 @@ def write_outputs(out: Path, config, frame, built: dict, native: dict, started: 
         "Tunnels, including cross-harbour tubes, are open cuts. The deck is the chord between the portals, clamped so it stays above the water plane. There is no bored tunnel and no tunnel roof.",
         "Building courtyards (OSM inner rings) are filled. building:part footprints may still overlap the parent footprint when the part is taller.",
         "Residential, living_street and service roads are drivable (service minus parking aisles, drive-throughs and emergency access). footway, pedestrian and steps are thin walk strips on the terrain, not in the road graph; path, sidewalk and crossing are skipped. There is no ferry; walk or fly between islands.",
-        "Terrain inside the region's Open3Dhk sheets is the LandsD TERRAIN(TB) mesh at 1 m; sheet seams with a step over 5 cm are feathered over 8 m each side. The map margin is SRTM 1 arc-second shifted by the region's median TB - SRTM land offset, blended into TB over 30 m. Land and sea come from OSM natural=coastline inside the Geofabrik extract polygon (SRTM > 1.5 m outside it, i.e. Shenzhen); sea is a synthetic shelf from -2 m at the shore to about -10 m, not surveyed bathymetry. Low land is clamped to +0.6 m.",
+        "Terrain inside the region's Open3Dhk sheets is the LandsD TERRAIN(TB) mesh at 1 m, used up to the sheet edge; sheet seams with a step over 5 cm are feathered locally (8 m each side, 12 m on 6-SW-6C|6-SW-6A). Outside the sheets, SRTM 1 arc-second plus a local TB-SRTM land offset smoothsteps out from the TB edge value over 90 m. Ground roads carve a 3 m shoulder on TB and a 16 m shoulder on that margin, and centreline samples stop one cell inside the landscape. Land and sea come from OSM natural=coastline inside the Geofabrik extract polygon (SRTM > 1.5 m outside it, i.e. Shenzhen); sea is a synthetic shelf from -2 m at the shore to about -10 m, not surveyed bathymetry. Low land is clamped to +0.6 m.",
         "Lane widths are real (1:1), floored at 3.0 m per lane; the ribbons and junction fills plus a margin are cut out of building footprints.",
         "HLOD meshes are not built by this script. The Unreal baker assigns an HLOD layer; generating proxies is a separate editor command.",
         "This environment did not launch Unreal Editor, so the bake, character, cars, helicopter and frame rate were not played.",
@@ -2197,8 +2275,9 @@ def write_outputs(out: Path, config, frame, built: dict, native: dict, started: 
             "sea_level_m": 0.0,
             "source": {
                 "inside_sheets": "Open3Dhk TERRAIN(TB) (LandsD), sheets " + ", ".join(frame.sheets),
-                "margin": "SRTM 1 arc-second plus the region's TB - SRTM land offset",
+                "margin": "SRTM 1 arc-second plus a local TB - SRTM land offset, smoothstep-blended outward from the TB edge",
                 "blend_m": built["terrain_tb"]["blend_m"],
+                "blend_side": built["terrain_tb"].get("blend_side", "outside"),
                 "feather_m": built["terrain_tb"]["feather_m"],
             },
         },
@@ -2253,8 +2332,9 @@ def write_outputs(out: Path, config, frame, built: dict, native: dict, started: 
     content_ok = built["counts"]["roads"] > 0 and built["counts"]["buildings"] > 0 and built["counts"]["tiles"] > 0
     coast = built.get("coast") or {}
     # All-sea sea_below_seabed_pct stays in the report; the gate is the offshore one (check_coast.offshore_gate).
+    gate = (coast.get("option_d") or {}) if coast.get("gate_mode") == "d" else (coast.get("offshore") or {})
     coast_ok = (
-        bool((coast.get("offshore") or {}).get("ok"))
+        bool(gate.get("ok"))
         and coast.get("land_above_0_pct", 0.0) >= 99.0
         and not coast.get("spawns_over_sea")
     )
