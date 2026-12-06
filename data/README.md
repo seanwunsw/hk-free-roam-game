@@ -19,7 +19,7 @@ data/raw/N22E113.hgt.gz
 data/raw/N22E114.hgt.gz
 ```
 
-地圖 © OpenStreetMap contributors，以 ODbL 授權。地形係 NASA/USGS SRTM，經 AWS elevation-tiles-prod 攞。地政總署 5 米數碼地形模型同 Open3Dhk 三維數據用於 1:1 屯門試點，見下面「1:1 屯門（hkmap）」。署名同授權見 `data/ATTRIBUTION.md`。
+地圖 © OpenStreetMap contributors，以 ODbL 授權。region 嘅 Open3Dhk sheet 入面，地形係地政總署 Open3Dhk `TERRAIN(TB)`；外邊嘅邊界係 NASA/USGS SRTM，經 AWS elevation-tiles-prod 攞。見下面「1:1 屯門（hkmap）」。署名同授權見 `data/ATTRIBUTION.md`。
 
 ## 1:1 屯門（hkmap）
 
@@ -48,6 +48,8 @@ tools\hkmap.bat status
 
 ## 重跑
 
+要先跑完 `tools\hkmap.bat build`：pipeline 讀 `E:\HKWork\open3dhk\prepared\<sheet>\` 嘅 TB 地形（路徑跟 `hkmap.local.toml`／`HK_WORK_DIR`），冇就停。
+
 ```bat
 python -m venv .venv
 .venv\Scripts\activate
@@ -69,7 +71,8 @@ python tools/hkframe/convert.py --x-cm 0 --y-cm 0
 ## 輸出點樣讀
 
 - `manifest.json`：Landscape 尺寸、tile 列表、小地圖邊界。
-- `terrain.r16`：小端 uint16，第 0 行係南，32768 = 海平面。
+- `terrain.r16`：小端 uint16，第 0 行係南；`z_cm = 47750 + (v − 32768) × 212 / 128`（`manifest.landscape.encoding`）。
+- `terrain_tb.json`：TB 地形報告（接縫、feather、混合、decode 對源）；`terrain_tb_source.f32`、`terrain_tb_untouched.u8` 係 decode 對源 test 用嘅。
 - `tiles/*.glb`：glTF 2.0，Y-up 米，另加 HKGM chunk 俾 Unreal 烘焙器。
 - `spawns.json`：玩家、車、停機坪。Z 係表面，烘焙器再加膠囊／車輪／機身偏移。
 - `landmarks.json`：地區 id、中文名、熱鍵、經緯度同已經算好嘅遊戲 XY。

@@ -43,9 +43,13 @@ def test_ue_sampling_uses_nw_se_diagonal():
     assert abs(float(sample_ue(h, 0.0, 0.0, 1.0, 1.0, 0.999999, 0.999999)) - 4.0) < 1e-4
 
 
-def test_quantize_r16_matches_4cm_steps():
-    q = quantize_r16(np.array([0.0, 0.019, 0.021, -2.03]))
-    assert np.allclose(q, [0.0, 0.0, 0.04, -2.04])
+def test_quantize_r16_matches_hk_wide_steps():
+    # 47750 cm / ScaleZ 212: 1.65625 cm steps, offset 477.5 m.
+    step = 0.0165625
+    q = quantize_r16(np.array([477.5, 477.5 + 0.008, 477.5 + 0.009, 0.0, -2.03, 2000.0, -100.0]))
+    assert np.allclose(q[:3], [477.5, 477.5, 477.5 + step])
+    assert np.all(np.abs(q[3:5] - np.array([0.0, -2.03])) <= step / 2 + 1e-12)
+    assert np.allclose(q[5:], [477.5 + 32767 * step, 477.5 - 32768 * step])  # clamped to the range
 
 
 def test_dual_carriageway_merges_into_one_wider_ribbon():
@@ -90,6 +94,43 @@ def test_bridge_layers_do_not_merge():
     b = _road(_line(0, 2, 200, 2), mode="bridge", layer=2)
     out = rn.merge_parallel([a, b], log=lambda *_: None)
     assert len(out) == 2
+
+
+def test_centerline_is_clipped_one_cell_inside_the_landscape():
+    land = _landscape(n=20, spacing=1.0, origin=0.0)
+    xmin, ymin, xmax, ymax = rn.landscape_road_bounds(land)
+    assert (xmin, ymin, xmax, ymax) == (1.0, 1.0, 18.0, 18.0)
+    xy = np.array([[-5.0, 10.0], [5.0, 10.0], [8.0, 10.0], [30.0, 10.0]])
+    pieces = rn.clip_centerline(xy, np.array([-1, 7, -1, -1]), xmin, ymin, xmax, ymax)
+    assert len(pieces) == 1
+    pxy, pkeys = pieces[0]
+    # Inside the landscape, and specifically one cell in from the edge.
+    assert pxy[:, 0].min() >= land["min_x"] and pxy[:, 0].max() <= land["max_x"]
+    assert pxy[:, 1].min() >= land["min_y"] and pxy[:, 1].max() <= land["max_y"]
+    assert pxy[:, 0].min() >= xmin - 1e-6 and pxy[:, 0].max() <= xmax + 1e-6
+    assert 7 in pkeys.tolist()
+    outer = np.array([[0.2, 5.0], [0.6, 8.0]])
+    assert rn.clip_centerline(outer, np.array([-1, -1]), xmin, ymin, xmax, ymax) == []
+    inside = np.array([[4.0, 4.0], [10.0, 4.0], [12.0, 6.0]])
+    kept = rn.clip_centerline(inside, np.array([1, -1, 2]), xmin, ymin, xmax, ymax)
+    assert len(kept) == 1 and np.allclose(kept[0][0], inside)
+    assert kept[0][1].tolist() == [1, -1, 2]
+
+
+def test_tb_shoulder_is_3m_and_srtm_shoulder_stays_wide():
+    n = 80
+    land = _landscape(n=n, spacing=1.0, origin=0.0)
+    height = np.full((n, n), 10.0, dtype=np.float32)
+    xy = rn.resample(np.array([[15.0, 40.0], [65.0, 40.0]]))
+    road = rn.make_road(xy, np.zeros(len(xy)), "primary", 2, "ground", 0, 1.0)
+    road["design"] = np.zeros(len(road["xy"]))
+    on_tb = np.zeros((n, n), dtype=bool)
+    on_tb[:, :40] = True
+    carved = rn.carve_terrain(height, [road], land, log=lambda *_: None, on_tb=on_tb)
+    # 12 m north of the centreline: past a 3 m shoulder, still inside a 16 m one.
+    assert float(carved[52, 25]) > 9.0
+    assert float(carved[52, 55]) < 7.0
+    assert float(carved[40, 25]) < 1.0 and float(carved[40, 55]) < 1.0
 
 
 def test_carve_blends_junction_without_steps():

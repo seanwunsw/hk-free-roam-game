@@ -25,7 +25,7 @@
 
 1. 安裝 UE 5.8（Launcher），同埋上面嘅 Visual Studio 版本。
 2. 刪 `UnrealProject` 入面嘅 `Binaries`、`Intermediate`、`DerivedDataCache`、`Saved`，同 `Plugins/VRM4U`（如果有）。
-3. 有用 VRoid 角色先要：再跑 `tools\get_vrm4u.ps1`，佢而家攞 VRM4U 嘅 5.8 zip。
+3. 再跑 `tools\get_vrm4u.ps1`（攞 VRM4U 嘅 5.8 zip），或者 editor 閂咗之後由舊 working copy 抄 `UnrealProject\Plugins\VRM4U`（`robocopy <舊>\UnrealProject\Plugins\VRM4U <新>\UnrealProject\Plugins\VRM4U /E /XD Intermediate`）。**一定要有**：角色 mesh 嘅 post-process AnimBP（`ABP_Post_player`）運行時要用 VRM4U，冇咗角色會 T-pose。`HK_WITH_VRM4U` 喺 build 嗰陣睇 `Plugins/VRM4U/VRM4U.uplugin` 存唔存在先決定，所以抄完要 build 返 **HKFreeRoamEditor**。
 4. 右鍵 `.uproject` → **Generate Visual Studio project files**，再 build **HKFreeRoamEditor**。
 5. 重新烘焙（世界同角色都要）。5.6 烘出嚟嘅 `/Game/HK/Player` 唔好留，5.8 嘅 IK rig 模板唔同（腳分咗 Leg 同 Foot 兩條 chain）。
 
@@ -51,7 +51,7 @@
 
 玩家係大約 120 cm 高嘅 chibi 公仔。模型由 `data/config/player.json` 揀，烘焙時匯入，換模型唔使改 code：
 
-- 正式角色：自己用 VRoid 整，export 去 `data/characters/player.vrm`。設計圖同步驟：[docs/characters/VROID.md](docs/characters/VROID.md)。`.vrm` 要 VRM4U plugin：`powershell -ExecutionPolicy Bypass -File tools\get_vrm4u.ps1`，然後重新 generate project files 同 build。
+- 正式角色：自己用 VRoid 整，export 去 `data/characters/player.vrm`。設計圖同步驟：[docs/characters/VROID.md](docs/characters/VROID.md)。VRM4U plugin 一定要有（匯入 `.vrm`，同埋運行時 `ABP_Post_player`，冇咗會 T-pose）：`powershell -ExecutionPolicy Bypass -File tools\get_vrm4u.ps1`，然後重新 generate project files 同 build。
 - 暫代角色：一個 CC BY 4.0 嘅 glb，要自己下載（見 `data/characters/placeholder/README.md`）；冇就用方塊。
 - 動畫：Quaternius Universal Animation Library（CC0），已經喺 repo。
 - 只重烘角色：喺上面個烘焙命令加 `-PlayerOnly`。
@@ -95,7 +95,7 @@ python tools/hkframe/convert.py --x-cm 1719 --y-cm 20952
 
 ## 資料出處
 
-地圖 © OpenStreetMap contributors，ODbL。角色、動畫同 VRM4U 嘅授權同署名見 [data/characters/CREDITS.md](data/characters/CREDITS.md)。地形係 NASA/USGS SRTM 1 arc-second（AWS elevation-tiles-prod），唔係地政總署 DTM。詳情同限制見 `docs/STATUS.md` 同 `docs/ARCHITECTURE.md`。
+地圖 © OpenStreetMap contributors，ODbL。角色、動畫同 VRM4U 嘅授權同署名見 [data/characters/CREDITS.md](data/characters/CREDITS.md)。地形：region 入面係地政總署 Open3Dhk `TERRAIN(TB)`，外邊係 NASA/USGS SRTM 1 arc-second（AWS elevation-tiles-prod）。詳情同限制見 `docs/STATUS.md` 同 `docs/ARCHITECTURE.md`。
 
 ## 已知、未玩過
 
