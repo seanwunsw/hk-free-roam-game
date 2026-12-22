@@ -114,6 +114,127 @@ def offshore_gate(height: np.ndarray, is_land: np.ndarray, spacing_x: float, spa
     }
 
 
+# GSE coast option D (proposal, pending Sean; selected by world.json terrain.coast_gate = "d").
+# 1. Stored terrain: only the offshore part of the gate (>= OFFSHORE_MIN_M from land, >= OFFSHORE_MIN_PCT
+#    at or below the seabed, n >= OFFSHORE_MIN_N). The direction checks are dropped: in OSM sea the
+#    natural terrain is forced below the seabed, so they only see the road-carve fringe.
+# 2. Carve fringe (sea vertices the road carve raised): report only, in metres from OSM land.
+# 3. Registration: TB (before any sea pressing) above REG_LAND_MIN_M vs OSM land, on TB vertices within
+#    REG_BAND_M of the OSM coast, OSM shifted up to REG_MAX_SHIFT_M. An axis is constrained when the score
+#    at the best shift beats both +-REG_DROP_AT_M scores by >= REG_MIN_DROP. E/W is gated (|best| <=
+#    REG_MAX_BEST_M when constrained). The E/W profile is the row at the best dy, and samples within
+#    REG_MAX_SHIFT_M of the array border are dropped so a shift cannot wrap. N/S stays the dx = 0
+#    slice and is report only.
+REG_LAND_MIN_M = 2.0
+REG_BAND_M = 15.0
+REG_MAX_SHIFT_M = 12.0
+REG_DROP_AT_M = 8.0
+REG_MIN_DROP = 0.03
+REG_MAX_BEST_M = 5.0
+
+
+def registration_scan(tb: np.ndarray, is_land: np.ndarray, spacing_x: float, spacing_y: float) -> dict:
+    """Accuracy of (TB > REG_LAND_MIN_M) == OSM land(p - d) over the coast band, for shifts d.
+    Positive dx moves OSM east, positive dy moves it north (rows run north).
+
+    Samples within REG_MAX_SHIFT_M of the array border are dropped: indexing with `% ny` wrapped
+    the north edge onto the south edge. The E/W profile is the row at the best north shift, not
+    the slice at dy = 0, so a peak at (+1 m, +4 m) is not reported as an east shift of 0."""
+    from scipy.ndimage import distance_transform_edt
+
+    fin = np.isfinite(tb)
+    dl = distance_transform_edt(is_land, sampling=(spacing_y, spacing_x))
+    ds = distance_transform_edt(~is_land, sampling=(spacing_y, spacing_x))
+    near = fin & ((dl + ds) <= REG_BAND_M)
+    j, i = np.nonzero(near)
+    ny, nx = is_land.shape
+    kx = int(round(REG_MAX_SHIFT_M / spacing_x))
+    ky = int(round(REG_MAX_SHIFT_M / spacing_y))
+    if len(j) and (kx > 0 or ky > 0):
+        keep = (i >= kx) & (i < nx - kx) & (j >= ky) & (j < ny - ky)
+        j, i = j[keep], i[keep]
+    land_tb = np.where(fin, tb, -np.inf)[j, i] > REG_LAND_MIN_M if len(j) else np.zeros(0, dtype=bool)
+
+    def acc(dx, dy):
+        if not len(j):
+            return 0.0
+        return float((land_tb == is_land[j - dy, i - dx]).mean())
+
+    grid = {(dx, dy): acc(dx, dy) for dy in range(-ky, ky + 1) for dx in range(-kx, kx + 1)}
+
+    def axis(name, spacing, k, fixed):
+        prof = {s: grid[(s, fixed)] if name == "ew" else grid[(fixed, s)] for s in range(-k, k + 1)}
+        best = max(prof, key=prof.get)
+        at = int(round(REG_DROP_AT_M / spacing))
+        drop = prof[best] - max(prof[-at], prof[at])
+        return {
+            "best_m": round(best * spacing, 3),
+            "acc_best": round(prof[best], 4),
+            "acc_0": round(prof[0], 4),
+            "acc_minus_4m": round(prof[-int(round(4 / spacing))], 4),
+            "acc_plus_4m": round(prof[int(round(4 / spacing))], 4),
+            "acc_minus_8m": round(prof[-at], 4),
+            "acc_plus_8m": round(prof[at], 4),
+            "drop_8m": round(drop, 4),
+            "constrained": bool(drop >= REG_MIN_DROP),
+        }
+
+    best2 = max(grid, key=grid.get)
+    ew = axis("ew", spacing_x, kx, best2[1])
+    ns = axis("ns", spacing_y, ky, 0)
+    ew["profile_at_dy_m"] = round(best2[1] * spacing_y, 3)
+    ew_ok = (not ew["constrained"]) or abs(ew["best_m"]) <= REG_MAX_BEST_M
+    return {
+        "band_vertices": int(len(j)),
+        "border_masked_m": REG_MAX_SHIFT_M,
+        "ew": ew,
+        "ns": ns,
+        "best_2d_m": [round(best2[0] * spacing_x, 3), round(best2[1] * spacing_y, 3)],
+        "acc_best_2d": round(grid[best2], 4),
+        "ew_ok": bool(ew_ok),
+        "ew_note": "constrained" if ew["constrained"] else "unconstrained (passes, reported)",
+        "ns_note": "report only",
+    }
+
+
+def carve_fringe_report(stored: np.ndarray, natural: np.ndarray, is_land: np.ndarray, spacing_x: float, spacing_y: float,
+                        fringe_m: float, inside: np.ndarray | None = None) -> dict:
+    """OSM-sea vertices the road carve left above the natural terrain, by distance from OSM land."""
+    from scipy.ndimage import distance_transform_edt
+
+    sel = np.ones(stored.shape, dtype=bool) if inside is None else inside
+    dist = distance_transform_edt(~is_land, sampling=(spacing_y, spacing_x))
+    raised = sel & ~is_land & (stored > natural + 0.02)
+    d = dist[raised]
+    return {
+        "fringe_m": fringe_m,
+        "raised_vertices": int(raised.sum()),
+        "within_1m": int((d <= 1.0).sum()),
+        "within_1_2m": int(((d > 1.0) & (d <= 2.0)).sum()),
+        "beyond_fringe": int((d > fringe_m + 1e-6).sum()),
+        "max_dist_m": round(float(d.max()), 3) if len(d) else 0.0,
+        "median_raise_m": round(float(np.median((stored - natural)[raised])), 3) if len(d) else 0.0,
+    }
+
+
+def option_d(stored: np.ndarray, natural: np.ndarray, is_land: np.ndarray, tb: np.ndarray, spacing_x: float, spacing_y: float,
+             fringe_m: float, inside: np.ndarray | None = None, offshore: dict | None = None) -> dict:
+    off = offshore or offshore_gate(stored, is_land, spacing_x, spacing_y, inside)
+    stored_ok = off["offshore_vertices"] >= OFFSHORE_MIN_N and off["offshore_below_seabed_pct"] >= OFFSHORE_MIN_PCT
+    reg = registration_scan(tb, is_land, spacing_x, spacing_y)
+    return {
+        "rule": (f"stored: sea >= {OFFSHORE_MIN_M:g} m from OSM land >= {OFFSHORE_MIN_PCT:g}% at or below -{SEABED_M:g} m (n >= {OFFSHORE_MIN_N}); "
+                 f"TB-vs-OSM shift scan: E/W |best| <= {REG_MAX_BEST_M:g} m when constrained (drop >= {REG_MIN_DROP} at +-{REG_DROP_AT_M:g} m), "
+                 "N/S and carve fringe report only"),
+        "stored_offshore_pct": off["offshore_below_seabed_pct"],
+        "stored_offshore_n": off["offshore_vertices"],
+        "stored_offshore_ok": bool(stored_ok),
+        "carve_fringe": carve_fringe_report(stored, natural, is_land, spacing_x, spacing_y, fringe_m, inside),
+        "registration": reg,
+        "ok": bool(stored_ok and reg["ew_ok"]),
+    }
+
+
 def vertex_lonlat(processed: Path):
     from tools.hkframe.frame import Frame
 
@@ -140,7 +261,7 @@ def main(argv=None) -> int:
     processed = Path(args.processed)
     ls, lon, lat = vertex_lonlat(processed)
     raw = np.fromfile(args.terrain or processed / "terrain.r16", dtype="<u2").reshape(ls["verts_y"], ls["verts_x"])
-    height = decode_r16(raw)
+    height = decode_r16(raw, ls.get("encoding"))
     is_land = LandMask(processed).is_land(lon, lat)
     import shapely
 

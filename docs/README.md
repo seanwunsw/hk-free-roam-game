@@ -13,6 +13,8 @@
 ## 步驟
 
 1. 用 Git LFS clone 呢個 repo，再喺本機跑 `python tools/run_pipeline.py` 生成 `data/processed`。
+   - 攞 VRM4U：跑 `powershell -ExecutionPolicy Bypass -File tools\get_vrm4u.ps1`，或者 editor 閂咗之後由舊 working copy 抄 `UnrealProject\Plugins\VRM4U`（`robocopy ... /E /XD Intermediate`）。佢 gitignored，clone 唔會有；冇咗角色會 T-pose（`ABP_Post_player` 運行時要用）。要喺第 3 步 build 之前做，`HK_WITH_VRM4U` 先會開。
+   - 烘焙出嚟嘅 `Content\Maps\HKWorld*`、`Content\HK`、`Content\__ExternalActors__` 都唔入 git：跟第 4 步**重新烘焙**。唔好由舊 working copy 抄 1:1 之前（warp 版）嘅 Content。
 2. 右鍵 `UnrealProject/HKFreeRoam.uproject` → Generate Visual Studio project files。
 3. 打開 solution，**Development Editor**，build **HKFreeRoamEditor**。
 4. 烘焙一次。把 `<UE>` 換成你安裝 `EngineAssociation` 嗰個引擎目錄：

@@ -48,7 +48,7 @@
 			"Name": "VRM4U",
 			"Enabled": true,
 			"Optional": true,
-			"Description": "Fetched by tools/get_vrm4u.ps1 (gitignored). Only needed to import data/characters/player.vrm."
+			"Description": "Fetched by tools/get_vrm4u.ps1 (gitignored). Needed at runtime: the player mesh's post-process AnimBP (ABP_Post_player) uses VRM4U nodes, so without the plugin the player T-poses. Also imports data/characters/player.vrm."
 		}
 	]
 }

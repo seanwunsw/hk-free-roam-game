@@ -315,18 +315,28 @@ def grade_stats(roads: list[dict], field: str = "design", modes=("ground",), lim
     over = 0.0
     total = 0.0
     worst = 0.0
+    worst_at = None
     for r in roads:
         if r["mode"] not in modes or field not in r or len(r["xy"]) < 2:
             continue
         z = r[field][:, 2] if field == "center" else r[field]
         run = np.hypot(*np.diff(r["xy"], axis=0).T)
         ok = run >= 0.5
-        g = np.abs(np.diff(z))[ok] / run[ok]
+        if not ok.any():
+            continue
+        g = np.full(run.shape, -1.0)
+        g[ok] = np.abs(np.diff(z))[ok] / run[ok]
         total += float(run[ok].sum())
-        over += float(run[ok][g > limit + 0.005].sum())
-        if len(g):
-            worst = max(worst, float(g.max()))
-    return {"length_km": total / 1000.0, "over_limit_pct": over / max(total, 1e-9) * 100.0, "max_grade": worst}
+        over += float(run[ok][g[ok] > limit + 0.005].sum())
+        i = int(np.argmax(g))
+        if g[i] > worst:
+            worst = float(g[i])
+            mid = 0.5 * (r["xy"][i] + r["xy"][i + 1])
+            worst_at = [round(float(mid[0]), 2), round(float(mid[1]), 2)]
+    out = {"length_km": total / 1000.0, "over_limit_pct": over / max(total, 1e-9) * 100.0, "max_grade": worst}
+    if worst_at is not None:
+        out["max_grade_at_m"] = worst_at
+    return out
 
 
 def deck_crossings(bridges: list[dict], lowers: list[dict], deck_key: str, lower_z, near_end_m: float = 10.0):

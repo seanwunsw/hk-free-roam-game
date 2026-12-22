@@ -73,9 +73,15 @@ def test_processed_terrain_follows_osm_coast():
     coast_report = report["coast"]
     off = coast_report["offshore"]
     assert off["offshore_vertices"] >= 500 and off["offshore_below_seabed_pct"] >= 99.0
-    assert off["fail_direction_R"] <= 0.3
-    assert all(r is None or (r != "inf" and r <= 2.0) for r in off["opposite_octant_ratio"].values())
-    assert off["ok"]
+    if coast_report.get("gate_mode", "v1") == "d":
+        # GSE option D: stored offshore only, plus the E/W TB-vs-OSM registration (N/S, fringe report only).
+        d = coast_report["option_d"]
+        assert d["stored_offshore_ok"] and d["registration"]["ew_ok"] and d["ok"]
+        assert d["carve_fringe"]["beyond_fringe"] == 0
+    else:
+        assert off["fail_direction_R"] <= 0.3
+        assert all(r is None or (r != "inf" and r <= 2.0) for r in off["opposite_octant_ratio"].values())
+        assert off["ok"]
     assert coast_report["land_above_0_pct"] >= 99.0
     assert not coast_report["spawns_over_sea"]
     mask = coast.LandMask(PROCESSED)
@@ -149,3 +155,48 @@ def test_offshore_gate_fails_deep_water_too_shallow():
     height[:, lo + 25 : lo + 35] = -1.0
     out = offshore_gate(height, is_land, 1.0, 1.0)
     assert out["offshore_below_seabed_pct"] < 99.0 and not out["ok"]
+
+
+def test_registration_ew_profile_follows_the_best_north_shift():
+    from tools.pipeline.check_coast import registration_scan
+
+    ny, nx = 80, 80
+    yy, xx = np.indices((ny, nx))
+    is_land = xx < 40
+    is_land = is_land.copy()
+    is_land[30:50, 40:46] = True  # a bulge, so a pure east slice is not the best alignment
+    shifted = np.zeros_like(is_land)
+    shifted[4:, 1:] = is_land[:-4, :-1]  # TB coast is 1 m east and 4 m north of OSM
+    tb = np.where(shifted, 5.0, -1.0)
+    reg = registration_scan(tb.astype(np.float64), is_land, 1.0, 1.0)
+    assert reg["best_2d_m"] == [1.0, 4.0]
+    assert reg["ew"]["profile_at_dy_m"] == 4.0
+    assert reg["ew"]["best_m"] == 1.0 and reg["ew"]["constrained"] and reg["ew_ok"]
+    # The border mask drops the outer 12 m, so the wrapped north/south edges are not samples.
+    assert reg["band_vertices"] > 0 and reg["border_masked_m"] == 12.0
+
+
+def test_registration_scan_finds_a_known_east_west_shift():
+    from tools.pipeline.check_coast import registration_scan
+
+    ny, nx = 200, 200
+    xx = np.indices((ny, nx))[1]
+    is_land = xx < 100  # vertical coast, land to the west. A diagonal aliases an east shift into a north one.
+    tb = np.where(xx - 3 < 100, 5.0, -1.0)  # TB coast 3 m further east
+    reg = registration_scan(tb, is_land, 1.0, 1.0)
+    assert reg["best_2d_m"][0] == 3.0
+    assert reg["ew"]["best_m"] == 3.0 and reg["ew"]["constrained"]
+    assert reg["ew_ok"]
+    tb_far = np.where(xx - 7 < 100, 5.0, -1.0)
+    assert not registration_scan(tb_far, is_land, 1.0, 1.0)["ew_ok"]
+
+
+def test_open_sea_fringe_is_in_metres():
+    from tools.pipeline.build_world import _open_sea_grid
+
+    is_land = np.zeros((10, 40), dtype=bool)
+    is_land[:, :5] = True
+    one = _open_sea_grid(is_land, {"spacing_x": 1.0, "spacing_y": 1.0}, 2.0)
+    half = _open_sea_grid(is_land, {"spacing_x": 0.5, "spacing_y": 0.5}, 2.0)
+    assert not one[0, 6] and one[0, 7]  # 2 m / 1 m: first open column 3 cells out
+    assert not half[0, 8] and half[0, 9]  # 2 m / 0.5 m: 5 cells out

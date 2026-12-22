@@ -111,7 +111,7 @@ class Terrain:
         land = manifest["landscape"]
         ny, nx = land["verts_y"], land["verts_x"]
         raw = np.fromfile(processed / "terrain.r16", dtype="<u2").reshape(ny, nx)
-        self.h = decode_r16(raw)
+        self.h = decode_r16(raw, land.get("encoding"))
         self.min_x = land["min_x_m"]
         self.min_y = land["min_y_m"]
         self.sx = land["spacing_x_m"]

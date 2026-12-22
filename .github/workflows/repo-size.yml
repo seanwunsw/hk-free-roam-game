@@ -34,11 +34,11 @@ jobs:
           python -m pytest tools/tests/test_check_repo_size.py -q
       - name: hkmap unit tests (stdlib + pytest, local HTTP server, no network)
         run: python -m pytest tools/tests/test_hkmap.py -q
-      - name: HK1980 frame tests (golden CSV, no pyproj; C++ header built with g++, required)
+      - name: HK1980 frame and TB terrain tests (golden CSV, no pyproj; C++ header built with g++, required)
         # Full requirements because test_frame also imports tools.pipeline.build_world (region crop, frame_checks).
         env:
           HK_REQUIRE_CXX: "1"
         run: |
           g++ --version
           python -m pip install -r tools/requirements.txt
-          python -m pytest tools/tests/test_frame.py -q -rs
+          python -m pytest tools/tests/test_frame.py tools/tests/test_terrain_tb.py -q -rs

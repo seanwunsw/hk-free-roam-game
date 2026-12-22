@@ -24,10 +24,16 @@ import numpy as np
 from scipy.ndimage import distance_transform_edt, gaussian_filter, gaussian_filter1d, maximum_filter1d
 from scipy.spatial import cKDTree
 
-from tools.pipeline.geometry import ROAD_CLASSES, road_game_width
+from tools.pipeline.geometry import ROAD_CLASSES, clip_polyline_rect, road_game_width
 
 STEP_M = 4.0
 ACROSS_M = 4.0
+# The 16 m shoulder was tuned for ~30 m SRTM cells. On 1 m TB it bulldozes kerbs and walls,
+# so TB cells use a short shoulder and only the SRTM margin keeps the wide one. Tunnels
+# likewise stay wide only off the survey.
+TB_SHOULDER_M = 3.0
+GROUND_SHOULDER_M = 16.0
+TUNNEL_SHOULDER_M = 28.0
 MODE_ALPHA = {"ground": 1.0, "tunnel": 0.75, "bridge": 0.5}
 CLASS_RANK = {name: index for index, name in enumerate(ROAD_CLASSES)}
 PARALLEL_COS = math.cos(math.radians(30.0))
@@ -441,7 +447,46 @@ def rasterise_profiles(shape, landscape, roads: list[dict], chunk: int = 60000):
     return total.reshape(shape), count.reshape(shape)
 
 
-def _blend_corridor(base: np.ndarray, total: np.ndarray, count: np.ndarray, spacing: float, shoulder_m: float) -> np.ndarray:
+def landscape_road_bounds(landscape, cells: float = 1.0) -> tuple[float, float, float, float]:
+    """Inclusive rectangle `cells` inside the heightfield edge.
+
+    A centreline sample past the edge is clamped by bilinear onto the edge row, and that
+    row is carved by every road that touches it, so the ribbon grade there is not the terrain.
+    """
+    sx = float(landscape["spacing_x"]) * cells
+    sy = float(landscape["spacing_y"]) * cells
+    return (
+        float(landscape["min_x"]) + sx,
+        float(landscape["min_y"]) + sy,
+        float(landscape["max_x"]) - sx,
+        float(landscape["max_y"]) - sy,
+    )
+
+
+def clip_centerline(xy: np.ndarray, keys: np.ndarray, xmin: float, ymin: float, xmax: float, ymax: float) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Portions of a centreline inside the rectangle. Junction keys stay on samples that survive."""
+    xy = np.asarray(xy, dtype=np.float64)
+    keys = np.asarray(keys, dtype=np.int64)
+    if len(xy) < 2:
+        return []
+    pieces = clip_polyline_rect(np.column_stack([xy, np.zeros(len(xy))]), xmin, ymin, xmax, ymax)
+    if not pieces:
+        return []
+    tree = cKDTree(xy)
+    out = []
+    for piece in pieces:
+        pxy = np.ascontiguousarray(piece[:, :2])
+        dist, idx = tree.query(pxy, distance_upper_bound=1e-4)
+        pk = np.full(len(pxy), -1, dtype=np.int64)
+        hit = np.isfinite(dist) & (idx < len(xy))
+        pk[hit] = keys[idx[hit]]
+        if len(pxy) >= 2:
+            out.append((pxy, pk))
+    return out
+
+
+def _blend_corridor(base: np.ndarray, total: np.ndarray, count: np.ndarray, spacing: float, shoulder_m: float,
+                    on_tb: np.ndarray | None = None, tb_shoulder_m: float = TB_SHOULDER_M) -> np.ndarray:
     footprint = count > 0
     if not footprint.any():
         return base
@@ -451,31 +496,35 @@ def _blend_corridor(base: np.ndarray, total: np.ndarray, count: np.ndarray, spac
     inner = np.where(footprint, total / np.maximum(count, 1), 0.0)
     nearest = inner[idx[0], idx[1]]
     target = np.where(smooth_count > 1e-3, smooth_total / np.maximum(smooth_count, 1e-3), nearest)
-    blend = np.clip(1.0 - dist * spacing / shoulder_m, 0.0, 1.0)
+    shoulder = shoulder_m if on_tb is None else np.where(on_tb, tb_shoulder_m, shoulder_m)
+    blend = np.clip(1.0 - dist * spacing / shoulder, 0.0, 1.0)
     alpha = blend * blend * (3.0 - 2.0 * blend)
     return base * (1.0 - alpha) + target * alpha
 
 
-def carve_terrain(height: np.ndarray, roads: list[dict], landscape, log=print) -> np.ndarray:
+def carve_terrain(height: np.ndarray, roads: list[dict], landscape, log=print, on_tb: np.ndarray | None = None) -> np.ndarray:
     """Pull the landscape onto the road design profiles.
 
     Every node inside a corridor takes a smoothed average of the design
     heights of all roads covering it (normalised convolution), so junctions
     and parallel roads blend instead of flipping between nearest seeds. A
-    smoothstep shoulder blends back to the natural terrain. Tunnels are
-    carved first; ground roads override them.
+    smoothstep shoulder blends back to the natural terrain. On TB (`on_tb`)
+    that shoulder is TB_SHOULDER_M; the wide shoulder is only the SRTM margin.
+    Tunnels are carved first; ground roads override them.
     """
     spacing = 0.5 * (landscape["spacing_x"] + landscape["spacing_y"])
     carved = height.astype(np.float64)
     tunnels = [r for r in roads if r["mode"] == "tunnel" and len(r["xy"]) > 1]
     ground = [r for r in roads if r["mode"] == "ground" and len(r["xy"]) > 1]
     log(f"carving tunnels {len(tunnels)} then ground roads {len(ground)}")
+    if on_tb is not None:
+        log(f"TB shoulder {TB_SHOULDER_M:g} m on {int(np.asarray(on_tb).sum())} vertices; SRTM shoulder ground {GROUND_SHOULDER_M:g} m, tunnel {TUNNEL_SHOULDER_M:g} m")
     if tunnels:
         total, count = rasterise_profiles(height.shape, landscape, tunnels)
-        carved = _blend_corridor(carved, total, count, spacing, 28.0)
+        carved = _blend_corridor(carved, total, count, spacing, TUNNEL_SHOULDER_M, on_tb=on_tb)
     if ground:
         total, count = rasterise_profiles(height.shape, landscape, ground)
-        carved = _blend_corridor(carved, total, count, spacing, 16.0)
+        carved = _blend_corridor(carved, total, count, spacing, GROUND_SHOULDER_M, on_tb=on_tb)
         log(f"ground corridor nodes {int((count > 0).sum())}")
     return carved.astype(np.float32)
 

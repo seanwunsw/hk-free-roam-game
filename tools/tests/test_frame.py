@@ -175,23 +175,28 @@ def test_landscape_height_constants_cover_hong_kong(frame):
     assert block["landscape_scale_z"] == 212.0 and block["origin_e"] == 815750.0
 
 
-def test_r16_encoding_matches_the_encoder_in_use():
+def test_r16_encoding_is_the_hk_wide_frame_encoding():
     from tools.pipeline.build_world import encode_height
     from tools.pipeline.surface import decode_r16, r16_encoding
 
     config = load_config()
-    enc = r16_encoding(config["landscape_z_scale_cm"])
-    assert enc["cm_per_height_unit"] == config["landscape_z_scale_cm"] / 128.0
-    z = np.array([-10.0, -2.0, 0.0, 0.6, 123.45, 583.0])
+    f = config["frame"]
+    enc = r16_encoding(f["landscape_scale_z"], f["landscape_z_offset_cm"])
+    assert (enc["z_scale_cm"], enc["z_offset_cm"], enc["height_mid"]) == (212.0, 47750.0, 32768)
+    assert enc["cm_per_height_unit"] == f["landscape_scale_z"] / 128.0
+    assert "landscape_z_scale_cm" not in config  # the old per-map ScaleZ 512 is gone
+    z = np.array([-10.0, -2.0, 0.0, 0.6, 123.45, 583.0, 957.0])
     raw = encode_height(z)
-    assert int(encode_height(np.array([0.0]))[0]) == enc["height_mid"]
+    # Mid-grey is the z offset, not sea level.
+    assert int(encode_height(np.array([f["landscape_z_offset_cm"] / 100.0]))[0]) == enc["height_mid"]
     z_cm = enc["z_offset_cm"] + (raw.astype(np.float64) - enc["height_mid"]) * enc["z_scale_cm"] / 128.0
     assert np.abs(z_cm / 100.0 - z).max() <= enc["cm_per_height_unit"] / 200.0 + 1e-9  # half a step
     assert np.allclose(decode_r16(raw), z_cm / 100.0)
-    # The HK-wide constants in world.json "frame" are not what terrain.r16 uses yet (TB terrain PR switches).
-    assert enc["z_scale_cm"] != config["frame"]["landscape_scale_z"]
+    assert np.allclose(decode_r16(raw, enc), z_cm / 100.0)
     with pytest.raises(ValueError):
-        r16_encoding(config["frame"]["landscape_scale_z"])
+        r16_encoding(512, 0.0)
+    with pytest.raises(ValueError):
+        r16_encoding(f["landscape_scale_z"], 0.0)
 
 
 @pytest.mark.skipif(not (ROOT / "data" / "processed" / "manifest.json").exists(), reason="pipeline not run")
@@ -200,9 +205,13 @@ def test_processed_manifest_states_the_r16_encoding():
 
     manifest = json.loads((ROOT / "data" / "processed" / "manifest.json").read_text(encoding="utf-8"))
     land = manifest["landscape"]
-    assert land["encoding"] == r16_encoding(land["z_scale_cm"])
+    assert land["encoding"] == r16_encoding(land["z_scale_cm"], land["z_offset_cm"])
     assert land["cm_per_height_unit"] == land["z_scale_cm"] / 128.0
     assert land["height_mid"] == land["encoding"]["height_mid"]
+    assert (land["z_scale_cm"], land["z_offset_cm"]) == (
+        manifest["frame"]["landscape_scale_z"],
+        manifest["frame"]["landscape_z_offset_cm"],
+    )
 
 
 def test_bounds_lonlat_contains_region_corners(frame):

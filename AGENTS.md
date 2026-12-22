@@ -4,7 +4,7 @@ This repository is a fixed-layout Hong Kong free-roam prototype for Unreal Engin
 
 ## Layout
 
-- `tools/` — Python pipeline. `python tools/run_pipeline.py` from the repo root rebuilds `data/processed`.
+- `tools/` — Python pipeline. `python tools/run_pipeline.py` from the repo root rebuilds `data/processed`. It needs the prepared Open3Dhk sheets from `tools\hkmap.bat build` (TB terrain).
 - `tools/hkmap/` — 1:1 Open3Dhk map data: `tools\hkmap.bat doctor|fetch|extract|prepare|build|status|clean` downloads the LandsD sheets to `D:\HKData\raw` and prepares them in `E:\HKWork`. Pinned by `data/manifest/open3dhk.lock.json`; the data never enters git or LFS. See `data/README.md` and `data/ATTRIBUTION.md`; tests: `tools/tests/test_hkmap.py`.
 - `data/config/world.json` — the only map config: `frame` (1:1 HK1980 origin, region, fixed landscape Z constants), landscape, places.
 - `data/processed/` — pipeline output, mostly generated and gitignored (heightmap, glTF tiles, minimap, previews). Nothing in it is tracked. `manifest.json`, `spawns.json`, `spawn_roads.json`, `landmarks.json` and `road_names.json` are generated locally with the tiles. Run `python tools/run_pipeline.py` before baking on a fresh clone.

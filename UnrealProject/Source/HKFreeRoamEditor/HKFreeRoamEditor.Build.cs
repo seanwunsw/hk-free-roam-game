@@ -43,7 +43,9 @@ public class HKFreeRoamEditor : ModuleRules
 		});
 
 		// VRM4U is optional and gitignored (tools/get_vrm4u.ps1 fetches it). Link it only when
-		// it is on disk, so a clone without it still builds; the bake then skips .vrm files.
+		// it is on disk, so a clone without it still builds; the bake then skips .vrm files. The game
+		// still needs the plugin at runtime (ABP_Post_player uses VRM4U nodes; without it the player
+		// T-poses). HK_WITH_VRM4U is decided at build time: rebuild after adding Plugins/VRM4U.
 		string Vrm4uPlugin = Path.Combine(ModuleDirectory, "..", "..", "Plugins", "VRM4U", "VRM4U.uplugin");
 		if (File.Exists(Vrm4uPlugin))
 		{
