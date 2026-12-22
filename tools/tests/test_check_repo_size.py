@@ -38,8 +38,14 @@ def _run(repo: Path, monkeypatch, mode: list[str]) -> list[str]:
 
 
 def test_small_files_and_hand_made_lfs_pass(tmp_path, monkeypatch):
-    repo = _repo(tmp_path, {"tools/a.py": "x = 1\n", "data/characters/player.vrm": POINTER % (17 * 1024 * 1024), "data/processed/warp_lut.bin": b"\0" * 1000})
+    repo = _repo(tmp_path, {"tools/a.py": "x = 1\n", "data/characters/player.vrm": POINTER % (17 * 1024 * 1024), "tools/tests/fixtures/golden.csv": b"0" * 1000})
     assert _run(repo, monkeypatch, ["--staged"]) == []
+
+
+def test_old_warp_lut_is_now_blocked(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, {"data/processed/warp_lut.bin": b"\0" * 1000})
+    errors = _run(repo, monkeypatch, ["--staged"])
+    assert len(errors) == 1 and "generated or machine-local" in errors[0]
 
 
 def test_generated_tiles_are_blocked_even_when_small(tmp_path, monkeypatch):
@@ -126,3 +132,26 @@ def test_lfs_paths_cover_every_gitattributes_lfs_pattern():
         "UnrealProject/Content/foo.uasset",
     ):
         assert not guard.lfs_allowed(path), path
+
+
+def test_open3dhk_data_is_blocked_but_its_lock_and_regions_pass(tmp_path, monkeypatch):
+    repo = _repo(
+        tmp_path,
+        {
+            "data/open3dhk/GLTF/6-SW-6B.zip": b"PK",
+            "data/open3dhk/extract/6-SW-6B/BUILDING/B1/B1.gltf": "{}",
+            "data/manifest/open3dhk.lock.json": "{}\n",
+            "data/manifest/regions/tuenmun-pilot.json": "{}\n",
+        },
+    )
+    errors = _run(repo, monkeypatch, ["--staged"])
+    assert len(errors) == 2 and all(e.startswith("data/open3dhk/") for e in errors)
+
+
+def test_unknown_revision_is_a_one_line_error_not_a_traceback(tmp_path, monkeypatch, capsys):
+    repo = _repo(tmp_path, {"a.txt": "x"})
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
+    monkeypatch.chdir(repo)
+    assert guard.main(["--range", "no-such-rev"]) == 2
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "no-such-rev" in err and "Traceback" not in err

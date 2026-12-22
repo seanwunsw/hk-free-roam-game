@@ -139,7 +139,7 @@ def _footprint(x: float, y: float, yaw_deg: float, half_len: float, half_wid: fl
     return np.array(pts)
 
 
-def build_spawns(config, warp, roads: list[dict], index: SurfaceIndex, find_pad, log=print):
+def build_spawns(config, frame, roads: list[dict], index: SurfaceIndex, find_pad, log=print):
     ground = [r for r in roads if r["mode"] == "ground" and len(r["xy"]) > 1]
     pts = np.concatenate([r["xy"] for r in ground])
     owner = np.concatenate([np.full(len(r["xy"]), i) for i, r in enumerate(ground)])
@@ -273,7 +273,7 @@ def build_spawns(config, warp, roads: list[dict], index: SurfaceIndex, find_pad,
     places, cars, helicopters, helipads, notes = [], [], [], [], []
     player = None
     for place in config["places"]:
-        gx, gy = (float(v) for v in warp.lonlat_to_game_m(place["lon"], place["lat"]))
+        gx, gy = (float(v) for v in frame.lonlat_to_game_m(place["lon"], place["lat"]))
         kind = place.get("kind")
         yaw = 0.0
         if place.get("helicopter") or kind == "helipad":
@@ -361,7 +361,7 @@ def build_spawns(config, warp, roads: list[dict], index: SurfaceIndex, find_pad,
 
 
 def nearby_centerlines(roads: list[dict], spawns: dict, radius_m: float = 60.0) -> list[dict]:
-    """Final (warped, merged) ground road centrelines within radius_m of any car or the
+    """Final (merged) ground road centrelines within radius_m of any car or the
     player, so check_roads can measure spawn placement without the whole road set."""
     points = [spawns["player"]] if spawns.get("player") else []
     points += spawns.get("cars", [])

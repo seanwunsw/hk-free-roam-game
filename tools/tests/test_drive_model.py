@@ -110,9 +110,11 @@ def test_every_spawned_car_has_a_class_and_all_three_are_near_tuen_mun():
     data = _vehicles()
     ids = {car["id"] for car in json.loads(SPAWNS.read_text(encoding="utf-8"))["cars"]}
     assign = {k: v for k, v in data["assign"].items() if not k.startswith("_")}
-    assert set(assign) == ids
+    # The map is cropped to one region, so only some assigned cars spawn; every spawned one needs a class.
+    assert ids and ids <= set(assign)
     assert set(assign.values()) == CLASSES
     lot = data["lot"]
+    assert lot["anchor"] in ids
     near = {assign[lot["anchor"]]} | (set(lot["classes"]) if lot["enabled"] else set())
     assert near == CLASSES
 

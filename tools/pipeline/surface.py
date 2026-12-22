@@ -13,6 +13,29 @@ import numpy as np
 
 R16_ZERO = 32768
 R16_METRES_PER_UNIT = 0.04
+# The encoder actually in use (sea level at R16_ZERO, Landscape ScaleZ 512 -> 4 cm per unit, actor z 0).
+# world.json "frame" already carries the HK-wide 47750 cm / ScaleZ 212 the TB terrain PR switches to;
+# that PR changes these constants, manifest.landscape.encoding and ImportLandscape's z in one commit.
+R16_Z_SCALE_CM = 512
+R16_Z_OFFSET_CM = 0.0
+
+
+def r16_encoding(z_scale_cm: float) -> dict:
+    """manifest.landscape.encoding: what terrain.r16 really uses. Fails if world.json's
+    landscape_z_scale_cm disagrees with the encoder constants."""
+    cm_per_unit = float(z_scale_cm) / 128.0
+    if float(z_scale_cm) != float(R16_Z_SCALE_CM) or abs(cm_per_unit / 100.0 - R16_METRES_PER_UNIT) > 1e-12:
+        raise ValueError(
+            f"landscape_z_scale_cm {z_scale_cm} does not match the r16 encoder (ScaleZ {R16_Z_SCALE_CM}, {R16_METRES_PER_UNIT} m per unit)"
+        )
+    return {
+        "name": f"sea{R16_ZERO}_scalez{R16_Z_SCALE_CM}",
+        "height_mid": R16_ZERO,
+        "z_scale_cm": float(z_scale_cm),
+        "z_offset_cm": R16_Z_OFFSET_CM,
+        "cm_per_height_unit": cm_per_unit,
+        "formula": "z_cm = z_offset_cm + (r16 - height_mid) * z_scale_cm / 128",
+    }
 
 
 def decode_r16(raw: np.ndarray) -> np.ndarray:

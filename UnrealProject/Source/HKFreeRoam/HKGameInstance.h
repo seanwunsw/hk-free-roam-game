@@ -7,7 +7,6 @@
 #include "HKGameInstance.generated.h"
 
 class UTexture2D;
-struct FHKWarpState;
 
 UCLASS()
 class HKFREEROAM_API UHKGameInstance : public UGameInstance
@@ -16,11 +15,11 @@ class HKFREEROAM_API UHKGameInstance : public UGameInstance
 
 public:
 	UHKGameInstance();
-	virtual ~UHKGameInstance() override;
 	virtual void Init() override;
-	virtual void BeginDestroy() override;
 
-	bool IsWarpReady() const;
+	// 1:1 HK1980 frame (shared/hk_frame.h). Game metres = HK1980 Grid - (E0, N0); the origin comes
+	// from manifest.json "frame" and is subtracted in double.
+	bool IsFrameReady() const { return bFrameReady; }
 	bool LonLatToGameMetres(double Lon, double Lat, double& OutX, double& OutY) const;
 	bool GameMetresToLonLat(double X, double Y, double& OutLon, double& OutLat) const;
 
@@ -47,8 +46,7 @@ public:
 	static FString ProcessedDir();
 
 private:
-	void ReleaseWarp();
-	void LoadWarp();
+	void LoadFrame();
 	void LoadPlaces();
 	void LoadMinimap();
 	void LoadLabels();
@@ -70,7 +68,9 @@ private:
 
 	FHKMapLabels Labels;
 
-	FHKWarpState* WarpState = nullptr;
+	bool bFrameReady = false;
+	double FrameE0 = 0.0;
+	double FrameN0 = 0.0;
 
 	UPROPERTY()
 	TArray<FHKPlace> Places;

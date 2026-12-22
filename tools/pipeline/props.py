@@ -326,7 +326,7 @@ def _yaw(v) -> float:
     return round(math.degrees(math.atan2(v[1], v[0])), 1)
 
 
-def place(warp, extracted: dict, roads: list[dict], bounds, log=print) -> tuple[list[dict], dict]:
+def place(frame, extracted: dict, roads: list[dict], bounds, log=print) -> tuple[list[dict], dict]:
     """Signals at the left kerb before the stop line, facing the traffic that arrives
     (HK drives on the left); islands on the centreline along the road."""
     index = _RoadIndex(roads)
@@ -337,7 +337,7 @@ def place(warp, extracted: dict, roads: list[dict], bounds, log=print) -> tuple[
     approaches = defaultdict(list)
     nodes = {}
     for item in extracted.get("signal_approaches", []):
-        gx, gy = warp.lonlat_to_game_m(np.array([item["lon"], item["from_lon"]]), np.array([item["lat"], item["from_lat"]]))
+        gx, gy = frame.lonlat_to_game_m(np.array([item["lon"], item["from_lon"]]), np.array([item["lat"], item["from_lat"]]))
         x, y = float(gx[0]), float(gy[0])
         if not (bounds[0] <= x <= bounds[2] and bounds[1] <= y <= bounds[3]):
             continue
@@ -393,10 +393,10 @@ def place(warp, extracted: dict, roads: list[dict], bounds, log=print) -> tuple[
         stats["islands"] += 1
 
     for item in extracted.get("island_nodes", []):
-        gx, gy = warp.lonlat_to_game_m(np.array([item["lon"]]), np.array([item["lat"]]))
+        gx, gy = frame.lonlat_to_game_m(np.array([item["lon"]]), np.array([item["lat"]]))
         island_at(float(gx[0]), float(gy[0]))
     for ring_ll in extracted.get("island_ways", []):
-        gx, gy = warp.lonlat_to_game_m(ring_ll[:, 0], ring_ll[:, 1])
+        gx, gy = frame.lonlat_to_game_m(ring_ll[:, 0], ring_ll[:, 1])
         ring = np.column_stack([gx, gy])
         c = ring.mean(axis=0)
         cov = np.cov((ring - c).T) if len(ring) > 2 else np.eye(2)

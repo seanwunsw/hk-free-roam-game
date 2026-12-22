@@ -2,7 +2,7 @@
 
 三步，中間冇第四步。
 
-1. **Python**（`tools/run_pipeline.py`）讀 OSM 同 SRTM，用 `data/config/world.json` 做座標扭曲，寫 `data/processed`。
+1. **Python**（`tools/run_pipeline.py`）讀 OSM 同 SRTM，用 `data/config/world.json` 嘅 `frame`（1:1 HK1980）投影同裁切到 region，寫 `data/processed`。
 2. **編輯器烘焙**（`UHKBakeWorldCommandlet`，`-run=HKBakeWorld`，或者 `UHKBakeLibrary::BakeWorld`）讀中間檔，一次過放 Landscape、道路、建築物、水、車、直升機同停機坪入 World Partition 關卡。
 3. **Runtime** 只做玩法：行、上車、Chaos 車、直升機、HUD、傳送。唔會再生成地圖。
 
@@ -10,22 +10,15 @@
 
 ## 座標
 
-原點經緯度 114.174、22.295。先轉本地東、北米，再做可分離扭曲：
+1:1，冇扭曲。遊戲米 = HK1980 方格網（EPSG:2326）減原點：`x = E − origin_e`（東）、`y = N − origin_n`（北），Z 係 mPD。原點同 region 喺 `world.json` 嘅 `frame`：而家係 6-SW-1C/1D/6A/6B 交界角（E 815750 / N 828800），region `tuenmun-pilot`（`data/manifest/regions/tuenmun-pilot.json` 嘅 `bounds_hk80`，6 幅圖，1.5 × 1.8 km）。Pipeline 只砌 region 加 `map_margin_m` 範圍；region 外嘅 places 唔會出。
 
-- X 只經 G(x)
-- Y = H(y) + A * tanh((y - yc(x)) / W)，常數已經摺入 H，令原點係 (0, 0)
+WGS84 ↔ HK1980 用閉式公式：WGS84 → ECEF → 反向 Helmert 7 參數（EPSG:1825，coordinate frame）→ Intl 1924 → 橫軸墨卡托。Python `tools/hkframe/hk80.py`、C++ `shared/hk_frame.h` 各一份，同 `tools/tests/fixtures/golden_hk80.csv`（固定 PROJ pipeline 生成，`tools/hkframe/make_golden.py`，要 pyproj，只係 dev 用）比，正反向 ≤ 2 mm、來回 ≤ 1 mm。CI 唔使 pyproj。
 
-A 對所有 x 都一樣，所以維港以北嘅陸地成塊向北移 A、以南向南移 A，唔會隨經度斜切。yc 跟 `harbour_yc_lonlat`（維港中線再向東西延伸落海）再做高斯平滑（`harbour_yc_smooth_m`）。LUT 版本係 2；舊版本嘅 `warp_lut.bin` 會被拒絕。
+原點一定要用 double 減完先轉 float：HK1980 絕對值大約 8e5 m，float32 喺嗰度每格 6.25 cm。
 
-G、H 係正數 smoothstep 比例嘅積分，Jacobian 保持正數，所以唔會折疊或者打結。遊戲 +X 東、+Y 北，米。Unreal 係左手座標厘米：X 東、Y 南、Z 向上，即係 `ue = (東, −北, 上) × 100`。所有轉換都經 `HKAxes.h`（C++）同 `game_m_to_unreal_cm`（Python）；直接將北放落 +Y 會令成個城市東西鏡像。
+遊戲 +X 東、+Y 北，米。Unreal 係左手座標厘米：X 東、Y 南、Z 向上，即係 `ue = (東, −北, 上) × 100`。所有轉換都經 `HKAxes.h`（C++）同 `game_m_to_unreal_cm`（Python）；直接將北放落 +Y 會令成個城市東西鏡像。
 
-Python 係比例曲線嘅唯一來源，寫出 `warp_lut.bin`（magic `HKWARP01`）。`shared/hk_warp.h` 只查表，C++ 冇再抄一套 knot。
-
-可分離係刻意嘅妥協。同核心同一條經線或者緯線嘅島嶼，唔可以兩軸都係 1:10，否則核心會被壓扁或者折疊。尖沙咀南北比例大於 1，係為咗維港窄處都有大約 1 公里，唔係 bug。
-
-`world.json` 嘅目標：核心同密集市區大約 1:2（比例 0.5），郊區新界大約 1:6，郊野公園同離島大約 1:10。實測長軸大約 23.4 公里，喺 15–25 公里之內。維港 26 個斷面，最窄大約 1.52 公里。
-
-高度縮放比平面溫和：`height_scale = clip(sqrt(兩軸幾何平均), 0.20, 1.25)`。單線道路至少 3.2 米，雙線至少 8 米（遊戲空間）。人同車唔縮放。
+Landscape 高度常數係全港固定（`frame.landscape_z_offset_cm` 47750、`frame.landscape_scale_z` 212，每級 1.66 cm，−65 … 1020 mPD），唔會按 region 計，咁唔同 Landscape 同每次重新 bake 都用同一個量化。而家 OSM/SRTM 嘅 `terrain.r16` 仲用舊編碼（ScaleZ 512、海平面 = 32768），等 TB 地形嗰個 PR 先轉用呢兩個常數。
 
 ## 地圖內容
 

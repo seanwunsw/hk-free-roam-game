@@ -1,7 +1,7 @@
 #include "HKGameInstance.h"
 
 #include "HKFreeRoam.h"
-#include "hk_warp.h"
+#include "hk_frame.h"
 
 #include "Dom/JsonObject.h"
 #include "Engine/Texture2D.h"
@@ -13,29 +13,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "Misc/Paths.h"
 
-struct FHKWarpState
-{
-	HKWarpLUT Lut;
-};
-
 UHKGameInstance::UHKGameInstance() = default;
-
-UHKGameInstance::~UHKGameInstance()
-{
-	ReleaseWarp();
-}
-
-void UHKGameInstance::BeginDestroy()
-{
-	ReleaseWarp();
-	Super::BeginDestroy();
-}
-
-void UHKGameInstance::ReleaseWarp()
-{
-	delete WarpState;
-	WarpState = nullptr;
-}
 
 FString UHKGameInstance::ProcessedDir()
 {
@@ -45,34 +23,29 @@ FString UHKGameInstance::ProcessedDir()
 void UHKGameInstance::Init()
 {
 	Super::Init();
-	LoadWarp();
+	LoadFrame();
 	LoadPlaces();
 	LoadMinimap();
 	LoadLabels();
 }
 
-bool UHKGameInstance::IsWarpReady() const
-{
-	return WarpState && WarpState->Lut.bValid;
-}
-
 bool UHKGameInstance::LonLatToGameMetres(double Lon, double Lat, double& OutX, double& OutY) const
 {
-	if (!IsWarpReady())
+	if (!bFrameReady)
 	{
 		return false;
 	}
-	HKWarpLonLatToGameM(WarpState->Lut, Lon, Lat, OutX, OutY);
+	HKFrame::LonLatToGameMetres(Lon, Lat, FrameE0, FrameN0, OutX, OutY);
 	return true;
 }
 
 bool UHKGameInstance::GameMetresToLonLat(double X, double Y, double& OutLon, double& OutLat) const
 {
-	if (!IsWarpReady())
+	if (!bFrameReady)
 	{
 		return false;
 	}
-	HKWarpGameMToLonLat(WarpState->Lut, X, Y, OutLon, OutLat);
+	HKFrame::GameMetresToLonLat(X, Y, FrameE0, FrameN0, OutLon, OutLat);
 	return true;
 }
 
@@ -114,21 +87,6 @@ void UHKGameInstance::GetMinimapBounds(double& OutMinX, double& OutMinY, double&
 	OutMaxY = MapMaxY;
 }
 
-void UHKGameInstance::LoadWarp()
-{
-	ReleaseWarp();
-	WarpState = new FHKWarpState();
-	const FString Path = FPaths::Combine(ProcessedDir(), TEXT("warp_lut.bin"));
-	std::string Error;
-	if (!HKWarpLoadFile(TCHAR_TO_UTF8(*Path), WarpState->Lut, Error))
-	{
-		UE_LOG(LogHK, Warning, TEXT("Warp LUT was not loaded (%s): %s"), *Path, UTF8_TO_TCHAR(Error.c_str()));
-		ReleaseWarp();
-		return;
-	}
-	UE_LOG(LogHK, Display, TEXT("Warp LUT loaded from %s"), *Path);
-}
-
 static bool HKReadJsonObject(const FString& Path, TSharedPtr<FJsonObject>& OutObject)
 {
 	FString Text;
@@ -138,6 +96,43 @@ static bool HKReadJsonObject(const FString& Path, TSharedPtr<FJsonObject>& OutOb
 	}
 	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Text);
 	return FJsonSerializer::Deserialize(Reader, OutObject) && OutObject.IsValid();
+}
+
+void UHKGameInstance::LoadFrame()
+{
+	bFrameReady = false;
+	TSharedPtr<FJsonObject> Manifest;
+	const FString Path = FPaths::Combine(ProcessedDir(), TEXT("manifest.json"));
+	const TSharedPtr<FJsonObject>* Frame = nullptr;
+	if (!HKReadJsonObject(Path, Manifest) || !Manifest->TryGetObjectField(TEXT("frame"), Frame) || !Frame || !Frame->IsValid())
+	{
+		UE_LOG(LogHK, Warning, TEXT("manifest.json has no frame block (%s); HK.ToGame and the HUD lon/lat are off"), *Path);
+		return;
+	}
+	FString Crs;
+	if (!(*Frame)->TryGetStringField(TEXT("crs"), Crs) || Crs != TEXT("EPSG:2326"))
+	{
+		UE_LOG(LogHK, Warning, TEXT("manifest frame crs is '%s', expected EPSG:2326 (HK1980 Grid); frame not loaded"), *Crs);
+		return;
+	}
+	// Doubles all the way: HK1980 values are ~8e5 m, where a float step is 6.25 cm.
+	double E0 = 0.0;
+	double N0 = 0.0;
+	if (!(*Frame)->TryGetNumberField(TEXT("origin_e"), E0) || !(*Frame)->TryGetNumberField(TEXT("origin_n"), N0))
+	{
+		UE_LOG(LogHK, Warning, TEXT("manifest frame block has no origin_e/origin_n"));
+		return;
+	}
+	// Hong Kong in HK1980 Grid is roughly E 800-870 km, N 800-850 km.
+	if (E0 < 800000.0 || E0 > 870000.0 || N0 < 800000.0 || N0 > 850000.0)
+	{
+		UE_LOG(LogHK, Warning, TEXT("manifest frame origin E %.3f N %.3f is outside Hong Kong; frame not loaded"), E0, N0);
+		return;
+	}
+	FrameE0 = E0;
+	FrameN0 = N0;
+	bFrameReady = true;
+	UE_LOG(LogHK, Display, TEXT("HK1980 frame origin E %.3f N %.3f (%s)"), FrameE0, FrameN0, *Crs);
 }
 
 static void HKReadPlace(const TSharedPtr<FJsonObject>& Object, FHKPlace& Place)

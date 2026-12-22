@@ -1,0 +1,4 @@
+# Dev-only tools (not needed to build or play). Install into your own venv:
+#   pip install -r tools/requirements-dev.txt
+# pyproj regenerates tools/tests/fixtures/golden_hk80.csv (python -m tools.hkframe.make_golden).
+pyproj>=3.6

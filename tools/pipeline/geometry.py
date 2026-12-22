@@ -69,7 +69,7 @@ MIN_WALK_M = 1.5
 def road_game_width(highway: str, lanes: int | None, perp_scale: float) -> tuple[float, int]:
     """Playable width in game metres and lane count.
 
-    perp_scale is the warp scale across the road (|S n| for the road normal n).
+    perp_scale is the horizontal scale across the road (1.0 in the 1:1 HK1980 frame).
     Each lane is the real lane width times that scale, but never narrower than
     MIN_LANE_M (a car must fit) and never wider than the real lane.
     """

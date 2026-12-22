@@ -15,13 +15,13 @@ LIFT_M = 0.09
 RAIL_MATERIAL = 5
 
 
-def strips(warp, rails: list[dict], blockers, surface_at, bounds) -> tuple[dict | None, dict]:
+def strips(frame, rails: list[dict], blockers, surface_at, bounds) -> tuple[dict | None, dict]:
     verts, uvs, tris = [], [], []
     base = 0
     kept_m = 0.0
     crossings = 0
     for rail in rails:
-        gx, gy = warp.lonlat_to_game_m(rail["ll"][:, 0], rail["ll"][:, 1])
+        gx, gy = frame.lonlat_to_game_m(rail["ll"][:, 0], rail["ll"][:, 1])
         xy = np.column_stack([gx, gy])
         if xy[:, 0].max() < bounds[0] or xy[:, 0].min() > bounds[2] or xy[:, 1].max() < bounds[1] or xy[:, 1].min() > bounds[3]:
             continue

@@ -1,0 +1,10 @@
+{
+  "missing_images": [
+    {
+      "sheet": "6-SW-6C",
+      "object": "I155262807503063A0",
+      "uri": "I155262807503063A0_00100.jpg",
+      "reason": "Referenced by the glTF but absent from the LandsD zip (ETag 27c3be78-64908dd7a51dd). The object has two image refs and one file (_001.jpg); _00100 looks like an FME naming glitch. Checked 2026-11-29."
+    }
+  ]
+}

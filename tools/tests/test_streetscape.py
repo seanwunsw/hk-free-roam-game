@@ -14,7 +14,7 @@ if str(ROOT) not in sys.path:
 
 from tools.pipeline import roads as rn  # noqa: E402
 from tools.pipeline import streetscape as ss  # noqa: E402
-from tools.pipeline.build_world import oneway_direction, perpendicular_scale  # noqa: E402
+from tools.pipeline.build_world import oneway_direction  # noqa: E402
 from tools.pipeline.glbutil import read_hkgm_primitives, write_glb  # noqa: E402
 
 
@@ -39,13 +39,6 @@ def test_oneway_tags():
     assert oneway_direction({"highway": "motorway"}) == 1
     assert oneway_direction({"highway": "motorway", "oneway": "no"}) == 0
     assert oneway_direction({"highway": "residential"}) == 0
-
-
-def test_perpendicular_scale_uses_the_axis_across_the_road():
-    east_west = np.array([[0.0, 0.0], [100.0, 0.0]])
-    north_south = np.array([[0.0, 0.0], [0.0, 100.0]])
-    assert abs(perpendicular_scale(east_west, 0.3, 0.5) - 0.5) < 1e-9
-    assert abs(perpendicular_scale(north_south, 0.3, 0.5) - 0.3) < 1e-9
 
 
 def test_lane_layout_and_marking_code():

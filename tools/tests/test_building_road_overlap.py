@@ -1,4 +1,4 @@
-"""Buildings must not cover drivable road after the warp, the lane-width floor
+"""Buildings must not cover drivable road after projection, the lane-width floor
 and footprint simplification, and must not poke through bridge decks."""
 
 from __future__ import annotations

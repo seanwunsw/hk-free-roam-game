@@ -95,10 +95,10 @@ def build(roads: list[dict], places: list[dict], districts: list[dict], landmark
     }
 
 
-def place_points(warp, nodes: list[dict], bounds) -> list[dict]:
+def place_points(frame, nodes: list[dict], bounds) -> list[dict]:
     out = []
     for node in nodes:
-        x, y = warp.lonlat_to_game_m(np.array([node["lon"]]), np.array([node["lat"]]))
+        x, y = frame.lonlat_to_game_m(np.array([node["lon"]]), np.array([node["lat"]]))
         x, y = float(x[0]), float(y[0])
         if not (bounds[0] <= x <= bounds[2] and bounds[1] <= y <= bounds[3]):
             continue
@@ -117,13 +117,13 @@ def stats(doc: dict) -> dict:
     }
 
 
-def district_areas(warp, districts_ll: list[dict], tolerance_m: float = 25.0, min_m2: float = 20000.0) -> list[dict]:
+def district_areas(frame, districts_ll: list[dict], tolerance_m: float = 25.0, min_m2: float = 20000.0) -> list[dict]:
     """The 18 districts as simplified game-metre outer rings for point-in-polygon tests."""
     out = []
     for district in districts_ll:
         rings = []
         for ll in district["rings"]:
-            x, y = warp.lonlat_to_game_m(ll[:, 0], ll[:, 1])
+            x, y = frame.lonlat_to_game_m(ll[:, 0], ll[:, 1])
             xy = np.column_stack([x, y])
             closed = douglas_peucker(np.vstack([xy, xy[:1]]), tolerance_m)[:-1]
             if len(closed) < 3:
@@ -132,7 +132,7 @@ def district_areas(warp, districts_ll: list[dict], tolerance_m: float = 25.0, mi
             if area >= min_m2:
                 rings.append(_points_text(closed))
         if rings:
-            cx, cy = (float(v) for v in np.vstack([np.column_stack(warp.lonlat_to_game_m(r[:, 0], r[:, 1])) for r in district["rings"]]).mean(axis=0))
+            cx, cy = (float(v) for v in np.vstack([np.column_stack(frame.lonlat_to_game_m(r[:, 0], r[:, 1])) for r in district["rings"]]).mean(axis=0))
             out.append({"zh": district["zh"], "en": district["en"], "kind": "district", "x_m": round(cx, 1), "y_m": round(cy, 1), "rings": rings})
     return out
 
@@ -160,15 +160,15 @@ def landmark_kind(tags) -> str | None:
     return None
 
 
-def landmark_points(warp, items: list[dict], rivers: list[dict], bounds) -> list[dict]:
+def landmark_points(frame, items: list[dict], rivers: list[dict], bounds) -> list[dict]:
     """Game-metre landmark points; a station's node and area (or several entrances) merge
     into one point per name and kind within 300 m. Rivers get a point every 400 m."""
     out: list[dict] = []
     for item in items:
-        x, y = warp.lonlat_to_game_m(np.array([item["lon"]]), np.array([item["lat"]]))
+        x, y = frame.lonlat_to_game_m(np.array([item["lon"]]), np.array([item["lat"]]))
         out.append({"zh": item["zh"], "en": item["en"], "kind": item["kind"], "x_m": float(x[0]), "y_m": float(y[0])})
     for river in rivers:
-        gx, gy = warp.lonlat_to_game_m(river["ll"][:, 0], river["ll"][:, 1])
+        gx, gy = frame.lonlat_to_game_m(river["ll"][:, 0], river["ll"][:, 1])
         xy = np.column_stack([gx, gy])
         if len(xy) < 2:
             continue
