@@ -25,6 +25,14 @@ Commit ids before 2026-11-28 were rewritten when generated map data was removed.
 - 六幅 zip 入面，同 lock 一致、sha256 對到嘅只有 6-SW-1C、6-SW-6A、6-SW-6B。6-SW-1D 同 6-SW-6C 喺伺服器上嘅 ETag 同 Last-Modified 已經唔係 lock 嗰版（Last-Modified 2026-11-17；lock 係 2026-01-23），檔案大細冇變。hkmap 拒絕咗，**lock 冇改**。今次下載到嘅 6C（伺服器而家嗰份）sha256 係 `d0d93f73a00722a0c333c8f82a289b7c7c2af1a12833595e40e4425f7dc2dfc1`，lock 係 `84dc1db7f560af23cae5b9048b4ede3c20329cf204e3c3f28d8a55a2f761e046`。冇齊六幅鎖定嘅 mesh，所以純 TB 覆蓋、路同 TB 嘅 p90、最大路斜、S3、海岸 v1、兩次 `terrain.r16` sha256 都未有數。要 re-pin 先可以跑。
 - **未測**：UE 匯入新 r16（actor z、ScaleZ 212、1 m 間距 Landscape 嘅記憶體同 streaming）、MSVC 編譯、PIE、Windows 上跑 pipeline。呢個環境冇 Unreal Editor，亦冇 MSVC，所以未編譯、未烘焙、未進入 Play。
 
+## Open3Dhk 建築準備（PR D1，Python）
+
+- `tools/pipeline/open3dhk_d1.py` 讀 `hkmap prepare` 嘅 BUILDING glTF。貼圖兩邊都係 2 嘅冪、最長邊 ≤1024，唔放大。`alphaMode` BLEND 改做 MASK（UE Masked）；OPAQUE 唔動。搵唔到嘅貼圖計入 unresolved，唔會靜靜刪走。
+- 碰撞（`tools/pipeline/collision_proxies.py`，REBUILD §3b 已批嗰版）：0.5 m 屋頂柵格、1D k-means 1–4 層、每層相連部分一個凸包、頂 = 嗰層 p98、hull 面積大過格面積 5% 就喺 x 或 y 試 9 條切線、每棟最多 8 個 hull、揀體積比最接近 1 嘅層數。門檻冇改：成組中位數 ≤1.15、p95 ≤1.35、每棟 ≤8 hull。平台隱形牆嗰啲 C1–C5 提案未做，hull 上限亦冇放寬到 12。
+- FarGrid flag：屋頂 p98 減樓底 > 30 m。呢度只寫旗。放去 FarGrid（cell 102400 cm、range 500000 cm）、唔再放 MainGrid，係 D2，未寫。
+- 合成測試過咗：盒（1 個 hull、體積比約 1）、L 形會切開、平台加 40 m 塔會用多過一層而且標 FarGrid、10 座分開嘅樓收到 8 個 hull 就停。門檻數字本身有測試鎖住（1.15 / 1.35 / 8），放寬就會失敗。加咗呢啲測試之後，`pytest tools/tests` 係 195 passed、8 skipped（要 `data/processed` 嘅仍然跳過）。
+- **未測**：屯門 1,410 棟嘅真實體積比同 p95（要 prepared mesh；如果唔過就照實報，唔會改門檻）。貼圖喺真實 LandsD 檔未跑。UE 匯入、MSVC、PIE 都未做。D2 未開始。
+
 ## 里程碑
 
 | 里程碑 | 內容 | 狀態 |
